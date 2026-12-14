@@ -173,41 +173,17 @@ def _attach_point(template_name, ref, root, placed):
     return placed[owner].points[point]
 
 
-def install_point(source_directory: str, template_name: str) -> tuple | None:
-    """템플릿의 설치점 (선로 기준 좌표). 조립 정보가 없으면 None."""
-    spec = load_assembly(source_directory).get(template_name)
-    return tuple(spec[ROOT]) if spec else None
-
-
 def assemble_lines(source_directory: str, template_name: str) -> list[str]:
-    """조립한 템플릿 CSV 내용 (줄 목록, 줄바꿈 포함)
-
-    오브젝트 좌표는 설치점 x·y 가 원점이다 (z 는 그대로). 설치점 x·y 는 오브젝트에 넣지 않고
-    .freeobj 구문의 x·y 로 놓는다 (``freeobj_placement``).
-    """
-    root = install_point(source_directory, template_name)
-    if root is None:
-        raise FileNotFoundError(f'{template_name}: 템플릿 CSV도, {ASSEMBLY_FILE} 조립 정보도 없습니다')
-    to_local = (-root[0], -root[1], 0.0)
+    """조립한 템플릿 CSV 내용 (줄 목록, 줄바꿈 포함)"""
     sign_texture = f'{template_name.split("_")[0]}.png'
-    lines = [f';{template_name} — {ASSEMBLY_FILE} 로 조립. 원점 = 설치점 x·y ({fmt(root[0])}, {fmt(root[1])}), '
-             f'.freeobj 의 x·y 로 놓는다\n']
+    lines = [f';{template_name} — {ASSEMBLY_FILE} 로 조립\n']
     for p in place(source_directory, template_name):
         lines.append(f';부품 {p.name}: {p.part}\n')
-        for line in transform_lines(p.lines, to_local):
+        for line in p.lines:
             if line.split(',')[0].strip().lower() == 'loadtexture':
                 line = line.replace(SIGN_TEXTURE, sign_texture)
             lines.append(line)
     return lines
-
-
-def freeobj_placement(source_directory: str, template_name: str) -> tuple[float, float] | None:
-    """조립 템플릿을 놓을 .freeobj (옆 거리, y). freeobj x = 방향(-1 좌 / 1 우) × 옆 거리.
-
-    템플릿은 선로 왼쪽 기준으로 만든다 (설치점 x < 0) — 옆 거리 = -설치점 x.
-    """
-    root = install_point(source_directory, template_name)
-    return None if root is None else (round(-root[0], _DECIMALS), round(root[1], _DECIMALS))
 
 
 def read_lines(path: str) -> list[str]:

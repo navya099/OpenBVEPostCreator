@@ -67,8 +67,7 @@ class BaseOutputManager:
         """오브젝트 데이터 목록을 .freeobj 구문 목록으로 변환
 
         Args:
-            data_list: no, structure, station, object_index, offset 속성을 가진 객체 목록.
-                offset = (옆 거리, y): 조립 템플릿은 설치점, 통짜 템플릿은 구조물별 offset 설정에서 온다.
+            data_list: no, structure, station, object_index, offset 속성을 가진 객체 목록
             prefix: 주석 접두어 (예: 'IP', 'VIP')
             type_attr: 주석에 넣을 종류 속성명 (예: 'curvetype', 'vcurve_type')
         """
@@ -85,7 +84,7 @@ class BaseOutputManager:
 
     def _line(self, data, track: str, comment: str) -> str:
         direction = self.track_direction[track]
-        x = direction * data.offset[0]
+        x = direction * self.offset[data.structure][0]
         return freeobj_line(data.station, self.track_index[track], data.object_index,
                             x, data.offset[1], rotation_for(direction), comment)
 

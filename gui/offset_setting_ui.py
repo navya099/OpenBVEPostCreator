@@ -7,7 +7,7 @@ class OFFSetSettingUI(tk.Toplevel):
         super().__init__(master)
         self.result = None
         self.title("구조물별 오프셋 설정")
-        self.geometry("340x240")
+        self.geometry("300x200")
 
         #🔹 오프셋 입력
         offset_frame = ttk.LabelFrame(self, text="구조물별 offset 설정")
@@ -30,9 +30,6 @@ class OFFSetSettingUI(tk.Toplevel):
         ttk.Entry(offset_frame, textvariable=self.t_xoffset_var, width=15).grid(row=2, column=1, padx=5)
         self.t_yoffset_var = tk.DoubleVar(value=0.0)
         ttk.Entry(offset_frame, textvariable=self.t_yoffset_var, width=15).grid(row=2, column=2, padx=5)
-
-        ttk.Label(self, text="통짜 템플릿에만 적용됩니다.\n조립식 템플릿(준고속 곡선표)은 설치점을 씁니다.",
-                  justify=tk.CENTER).pack()
 
         btn_frame = tk.Frame(self)
         btn_frame.pack(pady=10)

@@ -379,23 +379,3 @@ def test_generated_pole_diameter_changes_mesh():
     assert placed['기둥'].part == '생성:기둥'
     with pytest.raises(ValueError):
         parametric.generate({'생성': '없는부품'})
-
-
-@pytest.mark.parametrize('template', TEMPLATES)
-def test_assembled_csv_origin_is_install_point(template):
-    """조립한 CSV 는 설치점 x·y 를 뺀 좌표 (z 는 그대로), 설치점은 .freeobj (옆 거리, y) 로 간다"""
-    root = assembly.install_point(SEMI, template)
-    placed = assembly.place(SEMI, template)
-    track = _box([l for p in placed for l in p.lines])
-    local = _box(CSVManager.template_lines(SEMI, template))
-    for k, shift in enumerate((-root[0], -root[1], 0.0)):
-        assert local[k][0] == pytest.approx(track[k][0] + shift, abs=1e-4)
-        assert local[k][1] == pytest.approx(track[k][1] + shift, abs=1e-4)
-    assert assembly.freeobj_placement(SEMI, template) == (pytest.approx(-root[0]), pytest.approx(root[1]))
-    assert CSVManager.template_placement(SEMI, template) == assembly.freeobj_placement(SEMI, template)
-
-
-def test_monolithic_template_uses_offset_setting():
-    """통짜 CSV 템플릿은 설치점이 없어 구조물별 offset 설정을 쓴다"""
-    high = os.path.join(CURVE_PATHS.source_root, '고속철도')
-    assert CSVManager.template_placement(high, 'BC_토공용') is None
