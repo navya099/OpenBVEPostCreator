@@ -7,7 +7,7 @@ import re
 
 import pandas as pd
 import pytest
-from PIL import ImageFont
+from PIL import Image, ImageFont
 
 from common.generator_factory import GeneratorFactory
 from config import ALIGNMENT_TYPES, CURVE_PATHS, GRADE_PATHS, KM_PATHS, GeneratorPaths
@@ -79,3 +79,26 @@ def test_generate_with_assets(kind, alignment, inputs, tmp_path, fallback_font):
         for texture in re.findall(r'LoadTexture,\s*([^,]+?)\s*,', text):
             assert texture in files, f'{csv} 가 참조하는 {texture} 없음'
     assert not (tmp_path / 'work').exists()
+
+
+def test_metro_curve_images_are_drawn(inputs, tmp_path, fallback_font):
+    """도시철도 곡선표 이미지가 빈 그림이 아니고, 원곡선 시작점(BC/PC)에 속도제한표가 생성되는지"""
+    target = tmp_path / 'target'
+    state = AppState(start_station=900, end_station=2200, alignment_type='도시철도', posttype='곡선표',
+                     structure_excel_path=inputs['excel'], target_directory=str(target), start_index=100,
+                     info_path=inputs['곡선표'],
+                     offset={'토공': (3.3, 0), '교량': (3.0, 0), '터널': (4.5, 0)},
+                     track_mode='single', track_direction={'main': -1, 'sub': None},
+                     track_index={'main': 0, 'sub': None})
+    logs = []
+    GeneratorFactory.GENERATORS['곡선표'](state, logs.append,
+                                         GeneratorPaths(CURVE_PATHS.source_root, str(tmp_path / 'w'))).generate()
+    assert logs[-1] == '모든 작업이 완료됐습니다.', logs
+
+    for name in ['IP1_SP', 'IP1_PC', 'IP1_CP', 'IP1_PS', 'IP2_BC', 'IP2_EC']:
+        img = Image.open(target / f'{name}.png').convert('RGB')
+        # 곡선표 글자는 주황색: 템플릿 레이어가 꺼진 채면 테두리선만 남고 주황 픽셀이 없다
+        orange = sum(1 for r, g, b in img.getdata() if r > 200 and 80 < g < 200 and b < 100)
+        assert orange > 0.02 * img.width * img.height, f'{name}.png 에 곡선표 글자가 없음'
+    assert (target / 'IP1_PC_600.png').exists()
+    assert (target / 'IP2_BC_700.png').exists()
