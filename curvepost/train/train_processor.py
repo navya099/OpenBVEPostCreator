@@ -22,9 +22,14 @@ class TrainProcessor:
 
         x_pt, y_pt = TextLayoutService.calculate_position(post_data.station, post_data.curvetype)
 
+        # 정수부 3자리(100km 이상) 측점은 그대로 쓰면 표지판 오른쪽 밖으로 나가므로 가로로만 좁힌다
+        width = fitz.get_text_length(post_data.station, fontname='helv', fontsize=TEXT_SIZE)
+        scale = TextLayoutService.horizontal_scale(width, x_pt)
+        morph = (fitz.Point(x_pt, y_pt), fitz.Matrix(scale, 1)) if scale < 1 else None
+
         for page in doc:
             page.insert_text((x_pt, y_pt), post_data.station,
-                             fontname="helvetica", fontsize=TEXT_SIZE, color=WHITE)
+                             fontname="helvetica", fontsize=TEXT_SIZE, color=WHITE, morph=morph)
             self._write_cant(page, post_data.cant)
 
         return doc  # 저장은 OutputManager에서 담당

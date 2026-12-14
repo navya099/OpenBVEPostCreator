@@ -193,3 +193,25 @@ def test_station_plate_cant_text(alignment, curvetype, cant, expected):
 def test_split_vertical_curve_sections(incoming, section, expected):
     from gradepost.bve_vipdata_builder import BVEVIPDATABuilder
     assert BVEVIPDATABuilder.split_section(section, incoming) == expected
+
+
+@pytest.mark.parametrize('station, squeezed', [('1.234', False), ('12.345', False), ('123.456', True)])
+def test_station_plate_text_fits(station, squeezed):
+    """정수부 3자리 측점도 표지판(850pt) 안에 들어가야 한다 — 높이는 그대로, 가로만 좁힘"""
+    from config import CURVE_PATHS
+    from curvepost.train.post_data import TrainPostData
+    from curvepost.train.text_layout_service import TextLayoutService
+    from curvepost.train.train_processor import TrainProcessor, TEXT_SIZE
+    tp = TrainProcessor(os.path.join(CURVE_PATHS.source_root, '고속철도'), '.')
+    doc = tp.process(TrainPostData('PC', station, '0', 'x'))
+    try:
+        page = doc[0]
+        span = next(sp for b in page.get_text('dict')['blocks'] for ln in b.get('lines', ())
+                    for sp in ln['spans'] if sp['text'] == station)
+        x0, y0, x1, y1 = span['bbox']
+        assert x1 <= TextLayoutService.RIGHT_LIMIT + 1 and x1 <= page.rect.width
+        assert y1 - y0 == pytest.approx(TEXT_SIZE * 1.374, rel=0.05)   # 글자 높이 유지
+        natural = __import__('fitz').get_text_length(station, fontname='helv', fontsize=TEXT_SIZE)
+        assert (x1 - x0 < natural - 1) == squeezed
+    finally:
+        doc.close()
