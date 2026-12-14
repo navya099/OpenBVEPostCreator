@@ -1,13 +1,22 @@
 """코드로 만드는 파라메트릭 부품 (assembly.json 의 ``"생성"``)
 
+좌표는 부품 기준점(아래 가운데)이 원점, y 가 위, z 가 열차 진행 방향.
+면 방향은 (v1-v0)×(v2-v0) 가 바깥을 향하게 한다 (기존 SketchUp 내보내기와 같은 감김 방향).
+
 기둥::
 
-    {"이름": "기둥", "생성": "기둥", "높이": 1.9, "지름": 0.05}
+    {"생성": "기둥", "높이": 1.9, "지름": 0.05}
     선택: "면수" (기본 12), "텍스처" (기본 Metal_Corrogated_Shiny.jpg)
 
-좌표는 부품 기준점(아래 가운데)이 원점, y 가 위. BVE CSV 메시 블록 두 개를 만든다:
-옆면(텍스처, 둥근 법선)과 위·아래 마구리(흰색). 면 방향은 (v1-v0)×(v2-v0) 가 바깥을 향하게 한다
-(기존 SketchUp 내보내기와 같은 감김 방향).
+    옆면(텍스처, 둥근 법선)과 위·아래 마구리(흰색) 두 블록.
+
+판 (사각 표지판)::
+
+    {"생성": "판", "폭": 0.3, "높이": 0.2, "두께": 0.056, "앞면": "표지.png"}
+    선택: "뒷면" (없으면 옆면 재질), "옆면" (기본 Aluminum.jpg)
+
+    직육면체. 앞면은 -z (다가오는 열차 쪽), 뒷면은 +z. 앞·뒷면에는 이미지 한 장을 판 전체에
+    붙인다 (그 면을 바라볼 때 왼쪽 위가 텍스처 (0, 0)). 재질마다 블록 하나.
 """
 import math
 
@@ -62,8 +71,62 @@ def pole_lines(height: float, diameter: float, sides: int = POLE_SIDES, texture:
     return lines
 
 
+PLATE_SIDE = 'Aluminum.jpg'
+PLATE_SIDE_TILE = 0.5  # 옆면 재질 한 장이 덮는 길이 (m)
+
+
+def _quad(corners, normal, uvs):
+    """네 꼭짓점 사각형 → (점, 면). 감김은 법선 쪽이 바깥이 되게 맞춘다."""
+    c0, c1, c2 = corners[0], corners[1], corners[2]
+    a = [c1[k] - c0[k] for k in range(3)]
+    b = [c2[k] - c0[k] for k in range(3)]
+    n = (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
+    order = (0, 1, 2, 3) if sum(n[k] * normal[k] for k in range(3)) > 0 else (0, 3, 2, 1)
+    return [(corners[i], normal, uvs[i]) for i in order]
+
+
+def plate_lines(width: float, height: float, thickness: float, front: str, back: str | None = None,
+                side: str = PLATE_SIDE) -> list[str]:
+    """사각 표지판 메시 (기준점 = 아래 가운데, 두께 가운데)"""
+    if width <= 0 or height <= 0 or thickness <= 0:
+        raise ValueError(f'판 폭·높이·두께는 0보다 커야 합니다 (폭 {width}, 높이 {height}, 두께 {thickness})')
+    x, y, z = width / 2, height, thickness / 2
+    image = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]  # 왼쪽 위, 오른쪽 위, 오른쪽 아래, 왼쪽 아래
+
+    def tiled(du, dv):
+        return [(0.0, 0.0), (du / PLATE_SIDE_TILE, 0.0), (du / PLATE_SIDE_TILE, dv / PLATE_SIDE_TILE),
+                (0.0, dv / PLATE_SIDE_TILE)]
+
+    faces = [  # (재질, 꼭짓점 (보는 쪽에서 왼쪽 위부터 시계 방향), 법선, 텍스처 좌표)
+        (front, [(-x, y, -z), (x, y, -z), (x, 0, -z), (-x, 0, -z)], (0, 0, -1), image),
+        (back or side, [(x, y, z), (-x, y, z), (-x, 0, z), (x, 0, z)], (0, 0, 1),
+         image if back else tiled(width, height)),
+        (side, [(-x, y, z), (x, y, z), (x, y, -z), (-x, y, -z)], (0, 1, 0), tiled(width, thickness)),
+        (side, [(-x, 0, -z), (x, 0, -z), (x, 0, z), (-x, 0, z)], (0, -1, 0), tiled(width, thickness)),
+        (side, [(x, y, -z), (x, y, z), (x, 0, z), (x, 0, -z)], (1, 0, 0), tiled(thickness, height)),
+        (side, [(-x, y, z), (-x, y, -z), (-x, 0, -z), (-x, 0, z)], (-1, 0, 0), tiled(thickness, height)),
+    ]
+    materials = list(dict.fromkeys(m for m, *_ in faces))
+    lines = [f';판 폭 {width} 높이 {height} 두께 {thickness}\n']
+    for material in materials:
+        quads = [_quad(c, n, uv) for m, c, n, uv in faces if m == material]
+        lines.append('CreateMeshBuilder,\n')
+        for quad in quads:
+            for (px, py, pz), (nx, ny, nz), _ in quad:
+                lines.append(_vertex(px, py, pz, nx, ny, nz))
+        for i in range(len(quads)):
+            lines.append(f'AddFace, {4 * i}, {4 * i + 1}, {4 * i + 2}, {4 * i + 3},\n')
+        lines += [f'LoadTexture, {material},\n', 'SetColor, 255, 255, 255, 255,\n']
+        for i, quad in enumerate(quads):
+            for j, (_, _, (u, v)) in enumerate(quad):
+                lines.append(f'SetTextureCoordinates, {4 * i + j}, {_fmt(u)}, {_fmt(v)},\n')
+        lines.append('\n')
+    return lines
+
+
 GENERATORS = {
     '기둥': lambda e: pole_lines(e['높이'], e['지름'], e.get('면수', POLE_SIDES), e.get('텍스처', POLE_TEXTURE)),
+    '판': lambda e: plate_lines(e['폭'], e['높이'], e['두께'], e['앞면'], e.get('뒷면'), e.get('옆면', PLATE_SIDE)),
 }
 
 

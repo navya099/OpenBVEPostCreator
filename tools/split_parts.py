@@ -1,4 +1,4 @@
-"""통짜 템플릿 CSV를 부품(기초·기둥·표지판) + assembly.json 으로 나눈다.
+"""통짜 템플릿 CSV를 기초 부품 + 파라메트릭 기둥 + 규칙 배치 표지판(assembly.json)으로 바꾼다.
 
 사용::
 
@@ -6,18 +6,17 @@
     python tools/split_parts.py assets/curve/준고속철도 --apply    # 부품·조립 정보 쓰고 통짜 CSV 삭제
 
 분류 규칙 (SketchUp 에서 내보낸 메시 블록 단위):
-- 기초: 콘크리트 텍스처 블록, 그리고 기둥 아래끝 근처(0.4m 이내)에만 있는 블록(베이스 플레이트)
+- 기초: 콘크리트 텍스처 블록, 그리고 기둥 아래끝 근처(0.4m 이내)에만 있는 블록(베이스 플레이트).
+  부품 파일(parts/기초)로 쓴다. 같은 모양(1.5mm 이하 차이)은 하나로 합친다.
 - 기둥: 기둥 텍스처(Metal_Corrogated) 블록과, 그 외곽 안에 들어가는 텍스처 없는 블록(마감·캡).
   파일로 쓰지 않고 높이·지름만 뽑아 파라메트릭 기둥(infrastructure/parametric.py)으로 바꾼다.
-- 표지판: 나머지 전부. 다시 나눈다:
-  - 표지면: 표지 텍스처(SP.png 등) 블록 + 높이 범위가 그 안에 드는 블록(알루미늄 판, 색 뒷면)
-  - 반경판: R.png 블록 + 높이 범위가 그 안에 드는 블록
-  - 뒷판: curve.png 블록
-  - 부속: 어디에도 안 드는 블록 (브래킷 등)
+- 표지판: 나머지 전부. 파일로 쓰지 않는다. 원래 메시에서 사각 판 부분(표지 이미지 면, R 이미지 면)만 골라
+  판 크기(폭·높이)를 뽑아 "표지판" 설정에 넣고, 위치는 infrastructure/signrules.py 규칙이 정한다.
+  터널(벽 부착)은 표지 이미지 면에서 설치점(벽면 위 표지면 아래 가운데)과 벽기울기를 뽑는다.
+  알루미늄 테두리·브래킷·뒷판 장식 등 사각 판이 아닌 부분은 버린다.
 
-같은 모양(기준점 기준 좌표 차이 1.5mm 이하, 면·텍스처 좌표·색·텍스처 같음)의 부품은 하나로 합친다.
-표지면 텍스처(SP.png 등)는 ``표지.png`` 로 바꿔 저장해 주요점 종류와 관계없이 같은 부품을 쓴다.
-조립 결과는 원래 템플릿과 블록 단위로 비교해 검증한다 (어긋나면 쓰지 않는다).
+검증: 기초는 원래와 블록 단위 1.5mm, 기둥은 외곽 5mm, 표지판 판은 원래 이미지 면 외곽과
+``SIGN_TOLERANCE`` 안 (규칙 배치라 원래와 조금 다를 수 있어 차이를 출력한다).
 """
 import argparse
 import glob
@@ -29,7 +28,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from infrastructure import assembly  # noqa: E402
+from infrastructure import assembly, signrules  # noqa: E402
 
 POLE_TEXTURES = ('Metal_Corrogated_Shiny.jpg',)
 FOUNDATION_TEXTURES = ('1486698214149_thumb550x550.jpg',)
@@ -39,12 +38,20 @@ TEXTURE_FIXES = {'6000.png': 'R.png'}
 GEOMETRY_TOLERANCE = 0.0015
 NORMAL_TOLERANCE = 0.01
 ROLES = ('기초', '기둥', '표지판')
+SIGN_TOLERANCE = 0.15  # 규칙 배치 판 외곽이 원래와 이보다 다르면 잘못 (방향·위치 착오). 작은 차이는 출력만
+# 규칙 값 기본 (판 크기는 원래 메시에서 뽑는다)
+SIGN_DEFAULTS = {'종류': '곡선표', '두께': 0.056, '기둥여유': 0.003, '간격': 0.0,
+                 '벽두께': 0.01, '벽_반경판_간격': 0.3, '옆면': 'Aluminum.jpg'}
+# 판 이름 → (이미지, 반대 면). 반대 면 None 이면 옆면 재질.
+PLATE_TEXTURES = {'표지면': (assembly.SIGN_TEXTURE, assembly.SIGN_TEXTURE), '반경판': ('R.png', 'curve.png'),
+                  '반경판_벽': ('R.png', None)}
 
 
 class Block:
     def __init__(self, lines):
         self.lines = lines
         self.vertices = []
+        self.faces = []
         self.texture = None
         self.color = None
         for line in lines:
@@ -52,6 +59,8 @@ class Block:
             key = p[0].lower()
             if key == 'addvertex':
                 self.vertices.append([float(x) for x in p[1:7] if x != ''])
+            elif key in ('addface', 'addface2'):
+                self.faces.append([int(x) for x in p[1:] if x != ''])
             elif key == 'loadtexture':
                 self.texture = p[1]
             elif key == 'setcolor':
@@ -99,31 +108,6 @@ def classify(blocks):
     return roles
 
 
-SIGN_SUBPARTS = ('표지면', '반경판', '뒷판', '부속')
-
-
-def split_sign(blocks, sign_texture):
-    """표지판 블록 → [(역할, 블록들)] (표지면/반경판/뒷판/부속)"""
-    seeds = {'표지면': [b for b in blocks if b.texture == sign_texture],
-             '반경판': [b for b in blocks if TEXTURE_FIXES.get(b.texture, b.texture) == 'R.png'],
-             '뒷판': [b for b in blocks if b.texture == 'curve.png']}
-    seeded = {id(b) for bs in seeds.values() for b in bs}
-    groups = {k: list(v) for k, v in seeds.items()}
-    groups['부속'] = []
-    for b in blocks:
-        if id(b) in seeded:
-            continue
-        y0, y1 = b.bbox()[1]
-        for key in ('표지면', '반경판'):
-            if any(s.bbox()[1][0] - 0.02 <= y0 and y1 <= s.bbox()[1][1] + 0.02 for s in seeds[key]):
-                groups[key].append(b)
-                break
-        else:
-            groups['부속'].append(b)
-    order = {id(b): i for i, b in enumerate(blocks)}
-    return [(f'표지판', sorted(groups[k], key=lambda b: order[id(b)]), k) for k in SIGN_SUBPARTS if groups[k]]
-
-
 def anchor(blocks):
     """부품 기준점: 외곽의 (x 가운데, y 맨 아래, z 가운데)"""
     verts = [v for b in blocks for v in b.vertices]
@@ -147,7 +131,7 @@ def normalized_lines(block, sign_texture):
 class Part:
     def __init__(self, role, blocks, sign_texture, kind=None):
         self.role = role
-        self.kind = kind  # 표지판 세부 (표지면/반경판/뒷판/부속)
+        self.kind = kind
         self.anchor = anchor(blocks)
         self.blocks = []  # (local vertices, other lines)
         for b in blocks:
@@ -193,11 +177,22 @@ def _key(line):
 def describe(part):
     if part.role == '기초':
         return '콘크리트기초' if any(t in FOUNDATION_TEXTURES for t in part.textures()) else '베이스플레이트'
-    if part.role == '기둥':
-        height = max(v[1] for local, _ in part.blocks for v in local)
-        return f'기둥_{height:.2f}m'
-    structures = sorted({u.split('_')[1].replace('용', '') for u in part.used_by})
-    return f'{part.kind}_{"·".join(structures)}'
+    height = max(v[1] for local, _ in part.blocks for v in local)
+    return f'기둥_{height:.2f}m'
+
+
+class Template:
+    def __init__(self, name, entries, blocks, sign_blocks, sign_texture):
+        self.name = name
+        self.entries = entries          # [(부품, 기준점 절대좌표)] 기초·기둥
+        self.blocks = blocks            # 원래 블록 전부
+        self.sign_blocks = sign_blocks  # 표지판으로 분류된 블록
+        self.sign_texture = sign_texture
+
+    def plate_blocks(self, name):
+        """원래 메시에서 판 이름에 해당하는 이미지 블록 (표지면: 주요점 이미지, 반경판: R)"""
+        texture = self.sign_texture if name == '표지면' else 'R.png'
+        return [b for b in self.sign_blocks if TEXTURE_FIXES.get(b.texture, b.texture) == texture and b.vertices]
 
 
 def split(directory):
@@ -211,22 +206,19 @@ def split(directory):
         roles = classify(blocks)
         sign_texture = f'{name.split("_")[0]}.png'
         entries = []
-        groups = []
-        for role in ROLES:
+        for role in ('기초', '기둥'):
             mine = [b for i, b in enumerate(blocks) if roles.get(i) == role]
-            if role == '표지판':
-                groups += split_sign(mine, sign_texture)
-            elif mine:
-                groups.append((role, mine))
-        for role, mine, *sub in groups:
-            part = Part(role, mine, sign_texture, sub[0] if sub else None)
+            if not mine:
+                continue
+            part = Part(role, mine, sign_texture)
             match = next((p for p in parts if p.same_shape(part)), None)
             if match is None:
                 parts.append(part)
                 match = part
             match.used_by.append(name)
             entries.append((match, anchor(mine)))
-        templates[name] = (entries, blocks, sign_texture)
+        sign_blocks = [b for i, b in enumerate(blocks) if roles.get(i) == '표지판']
+        templates[name] = Template(name, entries, blocks, sign_blocks, sign_texture)
 
     names = {}
     for part in parts:
@@ -240,47 +232,119 @@ def split(directory):
     return templates, parts
 
 
-def build_spec(entries):
-    """[(부품, 기준점 절대좌표)] → 부착점 구조 조립 정보
+# ---- 판 형상 (원래 메시의 사각 판 부분) ----
 
-    기둥이 있으면 기둥 하단이 설치점, 기초는 기둥.하단, 표지면은 기둥.상단에 붙인다.
-    기둥이 없으면(터널 벽부착) 표지면이 설치점. 반경판·뒷판·부속은 표지면.하단에 붙인다.
+def _faces(blocks):
+    """[(단위 법선, 넓이, 꼭짓점들)]"""
+    out = []
+    for b in blocks:
+        for face in b.faces:
+            pts = [b.vertices[i][:3] for i in face]
+            n = [0.0, 0.0, 0.0]
+            for i in range(1, len(pts) - 1):
+                a = [pts[i][k] - pts[0][k] for k in range(3)]
+                c = [pts[i + 1][k] - pts[0][k] for k in range(3)]
+                n[0] += a[1] * c[2] - a[2] * c[1]
+                n[1] += a[2] * c[0] - a[0] * c[2]
+                n[2] += a[0] * c[1] - a[1] * c[0]
+            length = math.sqrt(sum(x * x for x in n))
+            if length > 1e-12:
+                out.append(([x / length for x in n], length / 2, pts))
+    return out
+
+
+def main_face(blocks):
+    """넓이가 가장 큰 방향의 면들 → (넓이 가중 단위 법선, 꼭짓점들)"""
+    groups = {}
+    for n, area, pts in _faces(blocks):
+        axis = max(range(3), key=lambda k: abs(n[k]))
+        key = (axis, n[axis] > 0)
+        g = groups.setdefault(key, [0.0, [0.0, 0.0, 0.0], []])
+        g[0] += area
+        g[1] = [g[1][k] + n[k] * area for k in range(3)]
+        g[2] += pts
+    area, normal, pts = max(groups.values(), key=lambda g: g[0])
+    length = math.sqrt(sum(x * x for x in normal))
+    return [x / length for x in normal], pts
+
+
+def plate_size(blocks):
+    """판 이미지 면의 (폭, 높이): 면 위에서 가장 작은 외접 사각형 (기울어진 판도 잰다)"""
+    normal, pts = main_face(blocks)
+    axis = 2 if abs(normal[2]) >= abs(normal[0]) else 0   # 판을 보는 방향
+    across = 0 if axis == 2 else 2
+    best = None
+    for step in range(-150, 151):
+        a = math.radians(step / 10)
+        us = [p[across] * math.cos(a) + p[1] * math.sin(a) for p in pts]
+        vs = [-p[across] * math.sin(a) + p[1] * math.cos(a) for p in pts]
+        size = (max(us) - min(us), max(vs) - min(vs))
+        if best is None or size[0] * size[1] < best[0] * best[1] - 1e-12:
+            best = size
+    if axis == 0:  # 벽에 붙은 판: 면 위 가로가 z, 기울기만큼은 y 에 들어 있다
+        best = (best[0], best[1])
+    return round(best[0], 3), round(best[1], 3)
+
+
+def wall_mount(template, thickness):
+    """터널 벽 부착: 표지 이미지 면 → (설치점, 벽기울기°)
+
+    설치점은 벽면 위 표지면 아래 가운데. 판 앞면 아래 가장자리가 원래 표지 이미지 면 아래 가장자리와 같게 한다.
     """
-    def rel(pos, base):
-        return [round(p - b, 4) for p, b in zip(pos, base)]
+    blocks = template.plate_blocks('표지면')
+    normal, pts = main_face(blocks)
+    toward = 1 if normal[0] > 0 else -1
+    tilt = round(math.degrees(math.atan2(normal[1], abs(normal[0]))), 1)
+    verts = [v for b in blocks for v in b.vertices]
+    y0 = min(v[1] for v in verts)
+    bottom = [v for v in verts if v[1] <= y0 + 0.001]
+    x0 = max(toward * v[0] for v in bottom) * toward
+    z0 = (min(v[2] for v in verts) + max(v[2] for v in verts)) / 2
+    beta = math.radians(toward * tilt)
+    front = (toward * thickness * math.cos(beta), toward * thickness * math.sin(beta))
+    return [round(x0 - front[0], 4), round(y0 - front[1], 4), round(z0, 4)], tilt
 
-    named = [(part.kind or part.role, part, pos) for part, pos in entries]
-    by_name = {n: (part, pos) for n, part, pos in named}
-    if '기둥' in by_name:
-        root_name = '기둥'
-    else:
-        root_name = '표지면' if '표지면' in by_name else named[0][0]
-    root_part, root = by_name[root_name]
-    points = {}
 
-    def add_points(name, part, pos):
-        top = max(v[1] for local, _ in part.blocks for v in local)
-        points[f'{name}.하단'] = pos
-        points[f'{name}.상단'] = [pos[0], round(pos[1] + top, 4), pos[2]]
+def sign_config(templates):
+    """원래 메시에서 판 크기를 뽑아 표지판 설정을 만든다 (판마다 가장 흔한 크기)"""
+    sizes = {}
+    for t in templates.values():
+        mount = signrules.mount_of(t.name)
+        for name in ('반경판', '표지면'):
+            blocks = t.plate_blocks(name)
+            if not blocks:
+                continue
+            key = f'{name}_벽' if mount == '벽' and name == '반경판' else name
+            sizes.setdefault(key, {}).setdefault(plate_size(blocks), []).append(t.name)
+    config = dict(SIGN_DEFAULTS)
+    config['판'] = {}
+    for key in ('반경판', '반경판_벽', '표지면'):
+        if key not in sizes:
+            continue
+        (w, h), _ = max(sizes[key].items(), key=lambda kv: len(kv[1]))
+        image, back = PLATE_TEXTURES[key]
+        plate = {'폭': w, '높이': h, '텍스처': image}
+        if back:
+            plate['뒷면'] = back
+        config['판'][key] = plate
+    return config, sizes
 
-    if root_name == '기둥':
-        height, diameter = pole_size(root_part)
-        out = [{'이름': '기둥', '생성': '기둥', '높이': height, '지름': diameter,
-                '부착': assembly.ROOT, '위치': [0, 0, 0]}]
-    else:
-        out = [{'이름': root_name, '부품': root_part.name, '부착': assembly.ROOT, '위치': [0, 0, 0]}]
-    add_points(root_name, root_part, root)
-    order = ['기초', '표지면', '반경판', '뒷판', '부속']
-    for name in sorted((n for n, _, _ in named if n != root_name), key=order.index):
-        part, pos = by_name[name]
-        if name == '기초':
-            ref = f'{root_name}.하단'
-        elif name == '표지면':
-            ref = f'{root_name}.상단'
-        else:
-            ref = '표지면.하단' if '표지면' in by_name else f'{root_name}.하단'
-        out.append({'이름': name, '부품': part.name, '부착': ref, '위치': rel(pos, points[ref])})
-        add_points(name, part, pos)
+
+def build_spec(template, config):
+    """기둥이 있으면 기둥 하단이 설치점, 기초는 기둥.하단. 표지판은 적지 않는다 (규칙 배치).
+    기둥이 없으면(터널 벽부착) 표지 이미지 면에서 설치점·벽기울기를 뽑는다.
+    """
+    by_role = {part.role: (part, pos) for part, pos in template.entries}
+    if '기둥' not in by_role:
+        root, tilt = wall_mount(template, config['벽두께'])
+        return {assembly.ROOT: root, '벽기울기': tilt, '부품': []}
+    pole, root = by_role['기둥']
+    height, diameter = pole_size(pole)
+    out = [{'이름': '기둥', '생성': '기둥', '높이': height, '지름': diameter, '부착': assembly.ROOT, '위치': [0, 0, 0]}]
+    if '기초' in by_role:
+        part, pos = by_role['기초']
+        out.append({'이름': '기초', '부품': part.name, '부착': '기둥.하단',
+                    '위치': [round(p - b, 4) for p, b in zip(pos, root)]})
     return {assembly.ROOT: root, '부품': out}
 
 
@@ -294,8 +358,8 @@ def pole_size(part):
 
 
 def file_parts(parts):
-    """파일로 쓰는 부품 (기둥은 파라메트릭이라 제외)"""
-    return [p for p in parts if p.role != '기둥']
+    """파일로 쓰는 부품 (기초만. 기둥·표지판은 코드 생성)"""
+    return [p for p in parts if p.role == '기초']
 
 
 def write_parts(directory, parts):
@@ -306,24 +370,31 @@ def write_parts(directory, parts):
             f.writelines(part.csv_lines())
 
 
-def verify(parts_directory, templates, specs):
-    """실제 조립(infrastructure.assembly)한 결과와 원래 템플릿을 블록 단위로 비교"""
+def verify(parts_directory, templates, specs, config):
+    """실제 조립(infrastructure.assembly)한 결과와 원래 템플릿 비교 → (기초 최대 오차, {템플릿: 표지판 판 차이})"""
     worst = 0.0
-    for name, (entries, blocks, sign_texture) in templates.items():
-        roles = classify(blocks)
-        pole_blocks = [b for i, b in enumerate(blocks) if roles.get(i) == '기둥']
-        blocks = [b for i, b in enumerate(blocks) if roles.get(i) != '기둥']
+    sign_diffs = {}
+    for name, t in templates.items():
+        roles = classify(t.blocks)
+        pole_blocks = [b for i, b in enumerate(t.blocks) if roles.get(i) == '기둥']
+        base_blocks = [b for i, b in enumerate(t.blocks) if roles.get(i) == '기초' and b.vertices]
         assembled = []
-        for placed in assembly.place(parts_directory, name, specs[name]):
+        sign_diffs[name] = {}
+        for placed in assembly.place(parts_directory, name, specs[name], config):
+            blocks = _blocks_of(placed.lines)
             if placed.name == '기둥':
-                _check_pole(name, pole_blocks, _blocks_of(placed.lines))
-                continue
-            for b in _blocks_of(placed.lines):
-                tex = sign_texture if b.texture == assembly.SIGN_TEXTURE else b.texture
-                assembled.append((tex, b.vertices))
-        original = [(TEXTURE_FIXES.get(b.texture, b.texture), b.vertices) for b in blocks if b.vertices]
+                _check_pole(name, pole_blocks, blocks)
+            elif placed.part == '생성:판':
+                image = signrules.plate_spec(config, placed.name, signrules.mount_of(name))['텍스처']
+                diff = _box_diff(t.plate_blocks(placed.name), [b for b in blocks if b.texture == image])
+                if diff > SIGN_TOLERANCE:
+                    raise AssertionError(f'{name}: {placed.name} 판이 원래 이미지 면과 {diff * 1000:.0f}mm 어긋남')
+                sign_diffs[name][placed.name] = diff
+            else:
+                assembled += [(b.texture, b.vertices) for b in blocks]
+        original = [(b.texture, b.vertices) for b in base_blocks]
         if len(original) != len(assembled):
-            raise AssertionError(f'{name}: 블록 수 {len(original)} != {len(assembled)}')
+            raise AssertionError(f'{name}: 기초 블록 수 {len(original)} != {len(assembled)}')
         remaining = list(assembled)
         for tex, verts in original:
             best = None
@@ -337,17 +408,27 @@ def verify(parts_directory, templates, specs):
                 raise AssertionError(f'{name}: 맞는 블록 없음 ({tex}, {len(verts)}점, 차이 {best})')
             worst = max(worst, best[0])
             remaining.pop(best[1])
-    return worst
+        for plate in ('반경판', '표지면'):
+            if t.plate_blocks(plate) and plate not in sign_diffs[name]:
+                raise AssertionError(f'{name}: 원래 있던 {plate} 이 규칙 배치에 없습니다')
+    return worst, sign_diffs
+
+
+def _box(blocks):
+    verts = [v for b in blocks for v in b.vertices]
+    return [(min(v[k] for v in verts), max(v[k] for v in verts)) for k in range(3)]
+
+
+def _box_diff(original, generated):
+    a, b = _box(original), _box(generated)
+    return max(abs(a[k][j] - b[k][j]) for k in range(3) for j in range(2))
 
 
 POLE_TOLERANCE = 0.005  # 파라메트릭 기둥은 면수가 달라 외곽이 조금 다를 수 있다
 
 
 def _check_pole(name, original, generated):
-    def box(blocks):
-        verts = [v for b in blocks for v in b.vertices]
-        return [(min(v[k] for v in verts), max(v[k] for v in verts)) for k in range(3)]
-    a, b = box(original), box(generated)
+    a, b = _box(original), _box(generated)
     diff = max(abs(a[k][j] - b[k][j]) for k in range(3) for j in range(2))
     if diff > POLE_TOLERANCE:
         raise AssertionError(f'{name}: 생성한 기둥 외곽이 원래와 {diff * 1000:.1f}mm 다름 {a} / {b}')
@@ -365,26 +446,40 @@ def _blocks_of(lines):
     return [Block(b) for b in blocks]
 
 
-def dump_assembly(data):
-    """사람이 고치기 쉽게 부품 하나를 한 줄로"""
+def dump_assembly(config, specs):
+    """사람이 고치기 쉽게: 설정 값·판·부품 하나를 한 줄로"""
     dumps = lambda v: json.dumps(v, ensure_ascii=False)
-    out = ['{']
-    items = list(data.items())
+    out = ['{',
+           f'  "_설명": {dumps(DESCRIPTION)},',
+           '  "표지판": {']
+    for key, value in config.items():
+        if key != '판':
+            out.append(f'    {dumps(key)}: {dumps(value)},')
+    out.append('    "판": {')
+    plates = list(config['판'].items())
+    for n, (key, value) in enumerate(plates):
+        out.append(f'      {dumps(key)}: {dumps(value)}' + (',' if n < len(plates) - 1 else ''))
+    out += ['    }', '  },', '  "템플릿": {']
+    items = list(specs.items())
     for n, (name, value) in enumerate(items):
         comma = ',' if n < len(items) - 1 else ''
-        if isinstance(value, str):
-            out.append(f'  {dumps(name)}: {dumps(value)}{comma}')
+        head = f'    {dumps(name)}: {{{dumps(assembly.ROOT)}: {dumps(value[assembly.ROOT])}'
+        if '벽기울기' in value:
+            head += f', "벽기울기": {dumps(value["벽기울기"])}'
+        if not value['부품']:
+            out.append(f'{head}, "부품": []}}{comma}')
             continue
-        out.append(f'  {dumps(name)}: {{')
-        out.append(f'    {dumps(assembly.ROOT)}: {dumps(value[assembly.ROOT])},')
-        out.append(f'    "부품": [')
+        out.append(f'{head}, "부품": [')
         for m, entry in enumerate(value['부품']):
-            c2 = ',' if m < len(value['부품']) - 1 else ''
-            out.append(f'      {dumps(entry)}{c2}')
-        out.append('    ]')
-        out.append(f'  }}{comma}')
-    out.append('}')
+            out.append(f'      {dumps(entry)}' + (',' if m < len(value['부품']) - 1 else ''))
+        out.append(f'    ]}}{comma}')
+    out += ['  }', '}']
     return '\n'.join(out) + '\n'
+
+
+DESCRIPTION = ('표지판: 사각 판 설정(크기·이미지)과 배치 규칙 값 — 판 위치는 infrastructure/signrules.py 규칙이 정한다. '
+               '템플릿: 이름 → 설치점과 부품(이름, parts/ 아래 경로 또는 "생성": 파라메트릭 부품, 부착점, '
+               '부착점에서의 위치 [x, y, z]). 터널은 벽기울기(도). infrastructure/assembly.py 참고')
 
 
 def main():
@@ -393,25 +488,40 @@ def main():
     ap.add_argument('--apply', action='store_true')
     args = ap.parse_args()
     templates, parts = split(args.directory)
-    specs = {name: build_spec(entries) for name, (entries, _, _) in templates.items()}
+    config, sizes = sign_config(templates)
+    specs = {name: build_spec(t, config) for name, t in templates.items()}
     with tempfile.TemporaryDirectory() as tmp:
         write_parts(tmp, parts)
-        worst = verify(tmp, templates, specs)
-    print(f'템플릿 {len(templates)}개 → 부품 파일 {len(file_parts(parts))}개 + 파라메트릭 기둥 '
-          f'(조립 오차 최대 {worst * 1000:.2f}mm)')
+        worst, sign_diffs = verify(tmp, templates, specs, config)
+    print(f'템플릿 {len(templates)}개 → 기초 부품 파일 {len(file_parts(parts))}개 + 파라메트릭 기둥 + 규칙 배치 표지판 '
+          f'(기초 오차 최대 {worst * 1000:.2f}mm)')
     for part in parts:
         if part.role == '기둥':
             print(f'  (생성) 기둥 높이·지름 {pole_size(part)} ← {", ".join(part.used_by)}')
         else:
             print(f'  {part.name}: {len(part.blocks)}블록 {part.textures()} ← {", ".join(part.used_by)}')
+    print('  원래 메시에서 뽑은 판 크기 (폭, 높이):')
+    for key, variants in sizes.items():
+        for size, users in sorted(variants.items(), key=lambda kv: -len(kv[1])):
+            used = '← 사용' if config['판'][key]['폭'] == size[0] and config['판'][key]['높이'] == size[1] else ''
+            print(f'    {key} {size} ×{len(users)} {used}')
+    for name, spec in specs.items():
+        if '벽기울기' in spec:
+            print(f'  {name}: 벽 설치점 {spec[assembly.ROOT]} 벽기울기 {spec["벽기울기"]}°')
+    print('  규칙 배치 판과 원래 이미지 면의 외곽 차이 (mm):')
+    for name, diffs in sign_diffs.items():
+        print(f'    {name}: ' + ', '.join(f'{k} {v * 1000:.0f}' for k, v in diffs.items()))
     if not args.apply:
         return
+    for sub in ('기둥', '표지판'):  # 이전 방식의 부품 파일 정리
+        old = os.path.join(args.directory, assembly.PARTS_DIR, sub)
+        if os.path.isdir(old):
+            for f in glob.glob(os.path.join(old, '*.csv')):
+                os.remove(f)
+            os.rmdir(old)
     write_parts(args.directory, parts)
-    data = {'_설명': '템플릿 이름 → 설치점과 부품(이름, parts/ 아래 경로 또는 "생성": 파라메트릭 부품, 부착점, '
-                   '부착점에서의 위치 [x, y, z]). infrastructure/assembly.py 참고'}
-    data.update(specs)
     with open(os.path.join(args.directory, assembly.ASSEMBLY_FILE), 'w', encoding='utf-8') as f:
-        f.write(dump_assembly(data))
+        f.write(dump_assembly(config, specs))
     for name in templates:
         os.remove(os.path.join(args.directory, f'{name}.csv'))
     print('적용 완료')

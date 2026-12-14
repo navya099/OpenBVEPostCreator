@@ -1,11 +1,11 @@
-"""부품(기초·기둥·표지판) 조립식 오브젝트 템플릿 — 부착점 구조
+"""조립식 오브젝트 템플릿 — 기초는 부품 파일, 기둥·표지판은 코드 생성, 표지판 위치는 규칙
 
 에셋 폴더 구조 (예: assets/curve/준고속철도)::
 
-    assembly.json          템플릿 이름 → 설치점과 부품 목록
+    assembly.json          표지판 설정 + 템플릿 이름 → 설치점과 부품 목록
     parts/기초/*.csv        콘크리트 기초, 베이스 플레이트
-    (기둥은 파일 없이 "생성": "기둥" + 높이·지름으로 코드 생성 — infrastructure/parametric.py)
-    parts/표지판/*.csv      표지면, 반경판, 뒷판, 부속
+    (기둥: "생성": "기둥" + 높이·지름 — infrastructure/parametric.py)
+    (표지판: 사각 판 코드 생성, 위치는 infrastructure/signrules.py 규칙)
 
 부품 CSV는 BVE CSV 메시 블록(CreateMeshBuilder …)을 부품 기준점이 원점인 좌표로 담는다.
 기준점은 부품 외곽의 (x 가운데, y 맨 아래, z 가운데)다.
@@ -14,31 +14,35 @@
     하단 = (0, 0, 0)               기준점
     상단 = (0, 높이, 0)             높이 = 부품 y 최대
 
-assembly.json 한 템플릿::
+assembly.json::
 
-    "SP_토공용": {
-      "설치점": [-3.463, -1.33, 0.018],
-      "부품": [
-        {"이름": "기둥", "생성": "기둥", "높이": 1.88, "지름": 0.06, "부착": "설치점", "위치": [0, 0, 0]},
-        {"이름": "기초", "부품": "기초/베이스플레이트", "부착": "기둥.하단", "위치": [-0.002, 0.25, -0.001]},
-        {"이름": "표지면", "부품": "표지판/표지면_토공_3", "부착": "기둥.상단", "위치": [0.0, -0.49, -0.046]},
-        {"이름": "반경판", "부품": "표지판/반경판_교량·토공_1", "부착": "표지면.하단", "위치": [-0.006, 0.21, 0.001]}
-      ]
+    {
+      "표지판": {"종류": "곡선표", "두께": 0.056, ..., "판": {"표지면": {"폭": 0.3, "높이": 0.2, ...}, ...}},
+      "템플릿": {
+        "SP_토공용": {
+          "설치점": [-3.463, -1.33, 0.018],
+          "부품": [
+            {"이름": "기둥", "생성": "기둥", "높이": 1.88, "지름": 0.06, "부착": "설치점", "위치": [0, 0, 0]},
+            {"이름": "기초", "부품": "기초/베이스플레이트", "부착": "기둥.하단", "위치": [-0.002, 0.25, -0.001]}
+          ]
+        },
+        "SP_터널용": {"설치점": [-2.7845, 1.5, -0.028], "벽기울기": 5.7, "부품": []}
+      }
     }
 
 - ``부착``: ``설치점`` 또는 ``<앞에 나온 부품 이름>.<하단|상단>``. 부품 기준점 = 부착점 + ``위치``.
-  그래서 기둥 높이를 바꾸면 기둥 상단에 붙은 표지면이, 표지면을 옮기면 표지면에 붙은 반경판·뒷판이 따라간다.
 - ``생성``: 부품 파일 대신 코드로 만드는 파라메트릭 부품 (``infrastructure/parametric.py``).
-  기둥은 ``{"이름": "기둥", "생성": "기둥", "높이": 1.9, "지름": 0.05}`` (선택: ``면수``, ``텍스처``).
 - ``높이`` (선택, 부품 파일): 부품을 세로로 늘이거나 줄여 그 높이로 만든다.
-- 표지면 텍스처는 부품에 ``표지.png`` 로 적어 두고, 조립할 때 템플릿의 주요점 이름(SP_토공용 → ``SP.png``)으로
+- 표지판 판(반경판·표지면 등)은 템플릿에 적지 않는다. 템플릿 이름(주요점·구조물)과 기둥으로
+  ``signrules.layout`` 이 정한다. 기둥 높이를 바꾸면 판이 기둥 꼭대기를 따라간다.
+- 표지면 텍스처는 ``표지.png`` 로 두고, 조립할 때 템플릿의 주요점 이름(SP_토공용 → ``SP.png``)으로
   바꾼다. 그 뒤의 텍스처 치환(``SP.png`` → ``IP3_SP.png`` 등)은 일반 템플릿과 같다.
 """
 import json
 import os
 from dataclasses import dataclass
 
-from infrastructure import parametric
+from infrastructure import parametric, signrules
 
 ASSEMBLY_FILE = 'assembly.json'
 PARTS_DIR = 'parts'
@@ -58,12 +62,22 @@ class PlacedPart:
     lines: list         # 템플릿 좌표로 옮긴 CSV 줄
 
 
-def load_assembly(source_directory: str) -> dict:
+def _load(source_directory: str) -> dict:
     path = os.path.join(source_directory, ASSEMBLY_FILE)
     if not os.path.exists(path):
         return {}
     with open(path, encoding='utf-8') as f:
-        return {k: v for k, v in json.load(f).items() if not k.startswith('_')}
+        return json.load(f)
+
+
+def load_assembly(source_directory: str) -> dict:
+    """템플릿 이름 → 조립 정보"""
+    return _load(source_directory).get('템플릿', {})
+
+
+def load_sign_config(source_directory: str) -> dict | None:
+    """표지판 설정 (판 크기·이미지·규칙 값). 없으면 None (표지판 없음)."""
+    return _load(source_directory).get('표지판')
 
 
 def has_assembly(source_directory: str, template_name: str) -> bool:
@@ -80,18 +94,23 @@ def part_height(lines: list[str]) -> float:
     return max(ys) if ys else 0.0
 
 
-def place(source_directory: str, template_name: str, spec: dict | None = None) -> list[PlacedPart]:
-    """템플릿의 부품들을 부착 관계대로 놓는다"""
+def place(source_directory: str, template_name: str, spec: dict | None = None,
+          signs: dict | None = None) -> list[PlacedPart]:
+    """템플릿의 부품을 부착 관계대로, 표지판 판을 규칙대로 놓는다.
+
+    spec·signs 를 주면 assembly.json 대신 그것을 쓴다 (미리보기에서 값을 바꿔 볼 때).
+    """
     if spec is None:
         spec = load_assembly(source_directory).get(template_name)
         if spec is None:
             raise FileNotFoundError(f'{template_name}: 템플릿 CSV도, {ASSEMBLY_FILE} 조립 정보도 없습니다')
+    if signs is None:
+        signs = load_sign_config(source_directory)
     root = tuple(spec[ROOT])
     placed: dict[str, PlacedPart] = {}
     for entry in spec['부품']:
         name = entry['이름']
-        if name in placed or name == ROOT:
-            raise ValueError(f'{template_name}: 부품 이름 "{name}" 이 겹칩니다')
+        _check_name(template_name, name, placed)
         attach = _attach_point(template_name, entry['부착'], root, placed)
         origin = tuple(a + d for a, d in zip(attach, entry['위치']))
         if '생성' in entry:  # 파라메트릭 부품: 높이 등 치수로 메시를 만든다
@@ -107,7 +126,23 @@ def place(source_directory: str, template_name: str, spec: dict | None = None) -
             name=name, part=entry.get('부품') or f"생성:{entry['생성']}", origin=origin, scale_y=scale_y,
             points={'하단': origin, '상단': (origin[0], origin[1] + top, origin[2])},
             lines=transform_lines(lines, origin, scale_y))
+    if signs:
+        pole_entry = next((e for e in spec['부품'] if e.get('생성') == '기둥'), None)
+        pole = (placed[pole_entry['이름']], pole_entry['지름']) if pole_entry else None
+        for plate in signrules.layout(template_name, spec, signs, pole):
+            _check_name(template_name, plate.name, placed)
+            lines = parametric.generate(plate.entry)
+            up = signrules.apply_matrix(plate.matrix, (0.0, plate.entry['높이'], 0.0))
+            placed[plate.name] = PlacedPart(
+                name=plate.name, part='생성:판', origin=plate.origin, scale_y=1.0,
+                points={'하단': plate.origin, '상단': tuple(o + u for o, u in zip(plate.origin, up))},
+                lines=transform_lines(lines, plate.origin, matrix=plate.matrix))
     return list(placed.values())
+
+
+def _check_name(template_name, name, placed):
+    if name in placed or name == ROOT:
+        raise ValueError(f'{template_name}: 부품 이름 "{name}" 이 겹칩니다')
 
 
 def _attach_point(template_name, ref, root, placed):
@@ -142,15 +177,20 @@ def read_lines(path: str) -> list[str]:
     return lines
 
 
-def transform_lines(lines: list[str], offset, scale_y: float = 1.0) -> list[str]:
-    """AddVertex 좌표만 (y 배율 후) offset만큼 옮긴다. 법선 등 나머지는 그대로."""
-    dx, dy, dz = offset
+def transform_lines(lines: list[str], offset, scale_y: float = 1.0, matrix=None) -> list[str]:
+    """AddVertex 좌표를 (y 배율 → matrix 회전 →) offset만큼 옮긴다. 법선은 matrix 로만 돌린다."""
     out = []
     for line in lines:
         parts = line.rstrip('\n').split(',')
         if parts[0].strip().lower() == 'addvertex' and len(parts) >= 4:
             x, y, z = (float(parts[i]) for i in (1, 2, 3))
-            parts[1:4] = [f' {fmt(v)}' for v in (x + dx, y * scale_y + dy, z + dz)]
+            position = (x, y * scale_y, z)
+            if matrix is not None:
+                position = signrules.apply_matrix(matrix, position)
+                if len(parts) >= 7 and all(parts[i].strip() for i in (4, 5, 6)):
+                    normal = signrules.apply_matrix(matrix, tuple(float(parts[i]) for i in (4, 5, 6)))
+                    parts[4:7] = [f' {fmt(v)}' for v in normal]
+            parts[1:4] = [f' {fmt(v + d)}' for v, d in zip(position, offset)]
             line = ','.join(parts) + '\n'
         out.append(line)
     return out

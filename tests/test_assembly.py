@@ -7,7 +7,7 @@ import re
 import pytest
 
 from config import CURVE_PATHS
-from infrastructure import assembly, parametric
+from infrastructure import assembly, parametric, signrules
 from infrastructure.csvmanager import CSVManager
 
 SEMI = os.path.join(CURVE_PATHS.source_root, '준고속철도')
@@ -42,8 +42,7 @@ def test_every_part_is_used():
     files = {os.path.relpath(os.path.join(d, f), os.path.join(SEMI, assembly.PARTS_DIR))[:-4].replace(os.sep, '/')
              for d, _, fs in os.walk(os.path.join(SEMI, assembly.PARTS_DIR)) for f in fs}
     assert used == files
-    assert {u.split('/')[0] for u in used} == {'기초', '표지판'}
-    # 기둥은 파일이 아니라 높이·지름으로 코드 생성
+    assert {u.split('/')[0] for u in used} == {'기초'}   # 기둥·표지판은 코드 생성
     poles = [e for e in entries if e['이름'] == '기둥']
     assert poles and all(e.get('생성') == '기둥' and e['높이'] > 0 and e['지름'] > 0 for e in poles)
 
@@ -60,21 +59,6 @@ def test_missing_template_message(tmp_path):
         CSVManager.template_lines(str(tmp_path), 'SP_토공용')
 
 
-def test_attachment_structure():
-    """기둥은 설치점, 기초는 기둥 하단, 표지면은 기둥 상단, 나머지 표지판은 표지면에 붙는다"""
-    for name, spec in assembly.load_assembly(SEMI).items():
-        attach = {e['이름']: e['부착'] for e in spec['부품']}
-        root = '기둥' if '기둥' in attach else '표지면'
-        assert attach[root] == assembly.ROOT, name
-        if '기초' in attach:
-            assert attach['기초'] == '기둥.하단', name
-        if root == '기둥':
-            assert attach['표지면'] == '기둥.상단', name
-        for sub in ('반경판', '뒷판', '부속'):
-            if sub in attach:
-                assert attach[sub] == '표지면.하단', name
-
-
 def _spec(name):
     return copy.deepcopy(assembly.load_assembly(SEMI)[name])
 
@@ -83,42 +67,139 @@ def _by_name(placed):
     return {p.name: p for p in placed}
 
 
+def _box(lines, texture=None):
+    """AddVertex 외곽 (texture 를 주면 그 텍스처 블록만)"""
+    verts, cur_v, tex = [], [], None
+    blocks = []
+    for l in lines + ['CreateMeshBuilder,\n']:
+        key = l.split(',')[0].strip().lower()
+        if key == 'createmeshbuilder':
+            blocks.append((cur_v, tex))
+            cur_v, tex = [], None
+        elif key == 'addvertex':
+            cur_v.append([float(x) for x in l.split(',')[1:7]])
+        elif key == 'loadtexture':
+            tex = l.split(',')[1].strip()
+    verts = [v for vs, t in blocks for v in vs if texture is None or t == texture]
+    return [(min(v[k] for v in verts), max(v[k] for v in verts)) for k in range(3)]
+
+
+def _image_normal(part, texture):
+    """판에서 그 이미지가 붙은 면의 법선"""
+    lines = part.lines
+    tex_of_block, cur, normals = [], [], []
+    for l in lines + ['CreateMeshBuilder,\n']:
+        key = l.split(',')[0].strip().lower()
+        if key == 'createmeshbuilder':
+            if cur:
+                normals.append(cur)
+            cur = {'n': [], 'tex': None}
+        elif key == 'addvertex':
+            cur['n'].append(tuple(round(float(x), 3) for x in l.split(',')[4:7]))
+        elif key == 'loadtexture':
+            cur['tex'] = l.split(',')[1].strip()
+    return {n for b in normals if b['tex'] == texture for n in b['n']}
+
+
+def test_attachment_structure():
+    """기둥은 설치점, 기초는 기둥 하단. 표지판은 템플릿에 적지 않고 규칙으로 붙는다."""
+    for name, spec in assembly.load_assembly(SEMI).items():
+        attach = {e['이름']: e['부착'] for e in spec['부품']}
+        assert set(attach) <= {'기둥', '기초'}, name
+        if '기둥' in attach:
+            assert attach['기둥'] == assembly.ROOT, name
+        else:
+            assert name.endswith('터널용') and '벽기울기' in spec, name
+        if '기초' in attach:
+            assert attach['기초'] == '기둥.하단', name
+
+
+@pytest.mark.parametrize('template', TEMPLATES)
+def test_sign_plates_by_rule(template):
+    kind, structure = signrules.split_template_name(template)
+    placed = _by_name(assembly.place(SEMI, template))
+    expected = ['반경판', '표지면'] if kind in ('SP', 'PS', 'BC', 'EC') else ['표지면']
+    assert sorted(p.name for p in placed.values() if p.part == '생성:판') == sorted(expected)
+    signs = assembly.load_sign_config(SEMI)
+    sign = placed['표지면']
+    w, h = signs['판']['표지면']['폭'], signs['판']['표지면']['높이']
+    if structure == '터널':
+        # 벽에 붙어 선로(+x)를 본다
+        assert all(n[0] > 0.9 for n in _image_normal(sign, assembly.SIGN_TEXTURE))
+        if '반경판' in placed:
+            assert placed['반경판'].origin[1] > sign.points['상단'][1]   # 표지면 위
+        return
+    pole = placed['기둥']
+    top = pole.points['상단']
+    # 판 맨 위 = 기둥 꼭대기, 판끼리 겹치지 않고 아래로 쌓인다
+    first = placed[expected[0]]
+    assert first.points['상단'][1] == pytest.approx(top[1])
+    assert sign.points['상단'][1] == pytest.approx(first.origin[1] if first is not sign else top[1])
+    box = _box(sign.lines)
+    assert box[0][1] - box[0][0] == pytest.approx(w) and box[1][1] - box[1][0] == pytest.approx(h)
+    assert box[2][0] < pole.origin[2] < box[2][1]                       # 판이 기둥을 감싼다
+    radius = next(e['지름'] for e in _spec(template)['부품'] if e['이름'] == '기둥') / 2
+    for name in expected:
+        b = _box(placed[name].lines)
+        if structure == '토공':
+            assert (b[0][0] + b[0][1]) / 2 == pytest.approx(top[0])     # 기둥 축 가운데
+        else:
+            assert b[0][0] == pytest.approx(top[0] - radius)            # 기둥 뒷면에서 선로 쪽으로
+            assert b[0][1] > top[0] + radius
+
+
+@pytest.mark.parametrize('kind, face', [('BC', -1), ('SP', -1), ('EC', 1), ('PS', 1)])
+@pytest.mark.parametrize('structure', ['토공', '교량', '터널'])
+def test_radius_image_faces_entering_train(kind, face, structure):
+    """반경판 R 이미지는 곡선에 들어가는 열차 쪽: SP·BC 앞(-z), PS·EC 뒤(+z)"""
+    plate = _by_name(assembly.place(SEMI, f'{kind}_{structure}용'))['반경판']
+    normals = _image_normal(plate, 'R.png')
+    assert normals and all(n[2] * face > 0.9 for n in normals)
+
+
+def test_tunnel_wall_tilt():
+    spec = _spec('BC_터널용')
+    tilted = _by_name(assembly.place(SEMI, 'BC_터널용', spec))['표지면']
+    spec['벽기울기'] = 0.0
+    upright = _by_name(assembly.place(SEMI, 'BC_터널용', spec))['표지면']
+    assert upright.points['상단'][0] == pytest.approx(upright.origin[0])
+    # 위가 선로(+x)에서 멀어지는 쪽으로 기운다
+    assert tilted.points['상단'][0] < tilted.origin[0]
+    assert tilted.origin == pytest.approx(upright.origin, abs=1e-3)   # 벽 위 설치점은 그대로
+
+
 def test_pole_height_moves_sign():
-    """기둥 높이를 바꾸면 기둥 상단에 붙은 표지면과, 표지면에 붙은 반경판·뒷판이 그만큼 따라간다"""
+    """기둥 높이를 바꾸면 판들이 기둥 꼭대기를 따라간다"""
     spec = _spec('BC_토공용')
     before = _by_name(assembly.place(SEMI, 'BC_토공용', spec))
     height = before['기둥'].points['상단'][1] - before['기둥'].origin[1]
     next(e for e in spec['부품'] if e['이름'] == '기둥')['높이'] = height + 0.5
     after = _by_name(assembly.place(SEMI, 'BC_토공용', spec))
-    assert after['기둥'].origin == before['기둥'].origin                 # 기둥 아래는 그대로
-    for name in ('표지면', '반경판', '뒷판'):
-        dy = after[name].origin[1] - before[name].origin[1]
-        assert dy == pytest.approx(0.5), name
-    # 기둥 메시도 실제로 늘어난다
+    assert after['기둥'].origin == before['기둥'].origin
+    for name in ('표지면', '반경판'):
+        assert after[name].origin[1] - before[name].origin[1] == pytest.approx(0.5), name
     top = max(float(l.split(',')[2]) for l in after['기둥'].lines if l.startswith('AddVertex'))
     assert top == pytest.approx(after['기둥'].points['상단'][1], abs=1e-3)
 
 
-def test_moving_sign_moves_its_attachments():
-    spec = _spec('SP_토공용')
-    before = _by_name(assembly.place(SEMI, 'SP_토공용', spec))
-    entry = next(e for e in spec['부품'] if e['이름'] == '표지면')
-    entry['위치'] = [entry['위치'][0] + 0.2, entry['위치'][1] - 0.1, entry['위치'][2]]
-    after = _by_name(assembly.place(SEMI, 'SP_토공용', spec))
-    for name in ('표지면', '반경판', '부속'):
-        assert after[name].origin[0] - before[name].origin[0] == pytest.approx(0.2)
-        assert after[name].origin[1] - before[name].origin[1] == pytest.approx(-0.1)
-    assert after['기둥'].origin == before['기둥'].origin and after['기초'].origin == before['기초'].origin
+def test_sign_size_change():
+    """표지판 설정의 판 크기만 바꾸면 판이 바뀌고, 아래 판은 그만큼 내려간다"""
+    signs = copy.deepcopy(assembly.load_sign_config(SEMI))
+    before = _by_name(assembly.place(SEMI, 'SP_토공용', signs=signs))
+    signs['판']['반경판']['높이'] = 0.4
+    signs['판']['표지면']['폭'] = 0.45
+    after = _by_name(assembly.place(SEMI, 'SP_토공용', signs=signs))
+    box = _box(after['표지면'].lines)
+    assert box[0][1] - box[0][0] == pytest.approx(0.45)
+    assert after['표지면'].origin[1] - before['표지면'].origin[1] == pytest.approx(-0.1)
+    assert after['반경판'].points['상단'][1] == pytest.approx(before['반경판'].points['상단'][1])
 
 
-def test_swap_sign_part():
-    """표지판 종류 바꾸기: 부품 경로만 바꾸면 같은 부착점에 다른 표지판이 붙는다"""
+def test_sign_name_clash():
     spec = _spec('PC_토공용')
-    entry = next(e for e in spec['부품'] if e['이름'] == '표지면')
-    entry['부품'] = '표지판/표지면_교량·토공'
-    placed = _by_name(assembly.place(SEMI, 'PC_토공용', spec))
-    assert placed['표지면'].part == '표지판/표지면_교량·토공'
-    assert placed['표지면'].origin[1] == pytest.approx(placed['기둥'].points['상단'][1] + entry['위치'][1])
+    spec['부품'][-1]['이름'] = '표지면'
+    with pytest.raises(ValueError, match='겹칩니다'):
+        assembly.place(SEMI, 'PC_토공용', spec)
 
 
 @pytest.mark.parametrize('ref, message', [('없는부품.상단', '앞에 없습니다'), ('기둥.중간', '부착점')])
@@ -127,6 +208,22 @@ def test_bad_attachment(ref, message):
     spec['부품'][-1]['부착'] = ref
     with pytest.raises(ValueError, match=message):
         assembly.place(SEMI, 'PC_토공용', spec)
+
+
+def test_parametric_plate():
+    lines = parametric.plate_lines(0.5, 0.3, 0.05, 'R.png', 'curve.png')
+    box = _box(lines)
+    assert [round(hi - lo, 6) for lo, hi in box] == [0.5, 0.3, 0.05]
+    assert box[1][0] == 0 and box[0][0] == -0.25                       # 기준점 = 아래 가운데
+    textures = re.findall(r'LoadTexture, ([^,]+),', ''.join(lines))
+    assert textures == ['R.png', 'curve.png', parametric.PLATE_SIDE]
+    # 앞면 이미지: 앞(-z)에서 볼 때 왼쪽 위가 (0, 0)
+    verts = [l for l in lines if l.startswith('AddVertex')][:4]
+    uvs = [l for l in lines if l.startswith('SetTextureCoordinates')][:4]
+    first = [float(x) for x in verts[0].split(',')[1:4]]
+    assert first[0] < 0 and first[1] == 0.3 and uvs[0].split(',')[2:4] == [' 0.0', ' 0.0']
+    with pytest.raises(ValueError):
+        parametric.plate_lines(0.5, 0.3, 0, 'R.png')
 
 
 def _vertices(lines):
@@ -143,8 +240,10 @@ def test_parametric_pole_shape():
     assert assembly.part_height(lines) == pytest.approx(2.0)
 
 
-def test_parametric_pole_faces_point_outward():
-    lines = parametric.pole_lines(1.5, 0.05, sides=12)
+@pytest.mark.parametrize('lines', [parametric.pole_lines(1.5, 0.05, sides=12),
+                                   parametric.plate_lines(0.5, 1.5, 0.05, 'R.png', 'curve.png'),
+                                   parametric.plate_lines(0.3, 1.5, 0.01, '표지.png')], ids=['기둥', '판', '판_한면'])
+def test_parametric_faces_point_outward(lines):
     blocks, cur = [], None
     for l in lines:
         if l.startswith('CreateMeshBuilder'):
