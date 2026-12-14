@@ -7,7 +7,9 @@ class CurveLineProcessor:
         self.al_type = al_type
         self.log = log
         self.cityline = CityLineProcessorWrapper(source_directory, work_directory)
-        self.trainline = TrainLineProcessorWrapper(source_directory, work_directory)
+        # 일반철도 곡선표는 고정 텍스처(curve.png)와 반경 이미지만 쓰므로 AI 측점 표지판을 만들지 않는다
+        self.trainline = TrainLineProcessorWrapper(source_directory, work_directory,
+                                                   station_plate=al_type != '일반철도')
 
     def process(self, ip, curvetype, station_text, img_f_name, openfile_name, structure, speed):
         if self.al_type == '도시철도':

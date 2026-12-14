@@ -82,3 +82,27 @@ def test_grade_post_text(tmp_path):
     out = tmp_path / 'idx.txt'
     m.create_pitch_index_txt([_vip_obj()], str(out))
     assert out.read_text(encoding='utf-8') == '.freeobj(8) pitch/VIP2_VIP.csv\n'
+
+
+@pytest.mark.parametrize('alignment, draws_plate', [('일반철도', False), ('준고속철도', True), ('고속철도', True)])
+def test_station_plate_only_for_semi_and_high_speed(alignment, draws_plate, monkeypatch, tmp_path):
+    """일반철도 곡선표 오브젝트는 측점 표지판(AI → PNG)을 쓰지 않으므로 만들지 않는다"""
+    from curvepost.curveline.curveline import CurveLineProcessor
+    from curvepost.train.wrapper import TrainLineProcessorWrapper
+    from model.curve.ipdata import IPdata
+
+    drawn, radius_plates = [], []
+    monkeypatch.setattr(TrainLineProcessorWrapper, '_draw_station_plate', lambda self, *a: drawn.append(a))
+    monkeypatch.setattr('curvepost.spiral_processor.SpiralProcessor.process',
+                        lambda self, radius, img, structure: radius_plates.append(img))
+    monkeypatch.setattr('curvepost.curveline.output_service.CurveOutputService.copy_and_export',
+                        staticmethod(lambda *a, **k: None))
+
+    proc = CurveLineProcessor(str(tmp_path), str(tmp_path), alignment, print)
+    ip = IPdata(IPNO=1, radius=600)
+    for curvetype in ['SP', 'PC', 'CP', 'PS']:
+        proc.process(ip, curvetype, '1.000', f'IP1_{curvetype}', f'{curvetype}_토공용', '토공', 80)
+
+    assert len(drawn) == (4 if draws_plate else 0)
+    assert radius_plates == ['IP1_SP', 'IP1_PS']  # 반경 표지는 노선 종류와 무관하게 시·종점에만
+    assert (proc.trainline.trainprocessor is not None) == draws_plate
