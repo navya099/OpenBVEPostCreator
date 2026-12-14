@@ -1,25 +1,32 @@
-"""표지판 배치 규칙 — 판의 기준점(판 중심)을 어디에, 어느 쪽을 보게 둘지 코드가 정한다
+"""표지판 배치 — 자동 배치 규칙(처음 한 번)과 판 배치 데이터(사용자가 자유롭게 고침)
 
 표지판은 파일 템플릿 없이 판 중심이 원점인 사각 판(``parametric.plate_lines``)으로 만든다.
-규칙은 판마다 기준점(판 중심이 갈 템플릿 좌표)과 회전만 정하고, 부착은 판 중심을 그 기준점에 놓으면 끝이다.
-판의 위·아래 같은 부착점은 쓰지 않는다. 기둥은 기둥 그 자체이고, 규칙이 기둥 높이·지름을 읽어 기준점을 계산한다.
-판 크기·이미지는 assembly.json 의 ``"표지판"`` 설정에 둔다.
+템플릿의 ``"표지판"`` 목록이 판 배치 데이터다. 판 하나::
 
-좌표: x 는 선로 가로(설치점 x < 0 이면 선로 중심은 +x 쪽), y 위, z 열차 진행 방향.
-판의 앞면은 -z (다가오는 열차 쪽).
+    {"이름": "반경판", "판": "반경판", "위치": [0.0, 1.75, 0.0], "회전": [0, 180, 0], "두께": 0.056}
 
-어떤 판을 붙이나 (제표 종류별 규칙, ``PLATE_RULES``)
+- ``판``: assembly.json ``"표지판"."판"`` 의 판 설정 이름 (크기·이미지). 같은 판을 여러 장 써도 된다.
+- ``위치``: 판 중심(기준점)의 설치점 기준 좌표 [x, y, z] (m).
+- ``회전``: [x, y, z] 축 회전 (도). x → y → z 순서로 돈다 (행렬 Rz·Ry·Rx).
+  y 180 이면 판을 뒤집어 이미지가 +z(뒤) 를 본다. 벽 부착판은 y ∓90 으로 선로를 보게 한다.
+- 선택: ``두께`` (없으면 설정의 두께), ``뒷면`` (판 설정의 뒷면 대신 쓸 재질), ``폭``·``높이`` (판 설정 대신).
+
+부착기는 판 중심을 ``설치점 + 위치`` 에 놓고 ``회전`` 만큼 돌리면 끝이다. 판끼리, 판과 기둥 사이에 부착 관계는 없다.
+그래서 기둥 하나에 판을 몇 장이든 어디든 둘 수 있고, UI 에서 판마다 위치·회전을 바꾸면 그대로 반영된다.
+
+자동 배치 규칙 (``auto_layout``): 템플릿에 ``"표지판"`` 목록이 없을 때, 또는 처음 만들 때 위 데이터를 만든다.
+좌표: x 는 선로 가로(설치점 x < 0 이면 선로 중심은 +x 쪽), y 위, z 열차 진행 방향. 판 앞면은 -z.
+
+어떤 판을 붙이나 (제표 종류별, ``PLATE_RULES``)
     곡선표: 위에서부터 [반경판(SP·BC·PS·EC만), 표지면]
       - 표지면: 앞·뒤 모두 표지 이미지 (``표지.png`` → 주요점 이미지)
-      - 반경판: 곡선에 들어가는 열차가 보는 면에 R 이미지, 반대 면은 설정의 ``뒷면``
-        SP·BC 는 앞면(-z), PS·EC 는 뒷면(+z) — 반대 방향 열차에게는 곡선 시작이다.
+      - 반경판: 곡선에 들어가는 열차가 보는 면에 R 이미지 — SP·BC 는 앞(-z), PS·EC 는 뒤집어(회전 y 180) 뒤(+z).
 
-어디에 붙이나 (구조물별 규칙, ``MOUNTS``)
+어디에 붙이나 (구조물별, ``MOUNTS``)
     토공 (기둥중앙): 판들을 기둥 축에 가운데 맞춰 기둥 꼭대기부터 아래로 쌓는다. 판 두께는
                     ``두께`` 와 (기둥 지름 + 2×``기둥여유``) 중 큰 값 — 판이 기둥을 감싼다.
-    교량 (기둥측면): 쌓는 방식은 같고, 판의 기둥 쪽 끝을 기둥 바깥 면(선로 반대쪽)에 맞춰
-                    선로 쪽으로 내민다 (교량 난간 기둥에서 선로 쪽으로 걸친 표지).
-    터널 (벽):     설치점 = 벽에 붙은 표지면의 기준점(판 중심). 표지면은 뒷면이 벽에 닿고 선로를 본다.
+    교량 (기둥측면): 쌓는 방식은 같고, 판의 기둥 쪽 끝을 기둥 뒷면(선로 반대쪽)에 맞춰 선로 쪽으로 내민다.
+    터널 (벽):     설치점 = 벽에 붙은 표지면의 판 중심. 표지면은 뒷면이 벽에 닿고 선로를 본다.
                     나머지 판(반경판)은 표지면 위 ``벽_반경판_간격`` 에 벽과 직각으로 선로 쪽에 내민다.
                     템플릿의 ``벽기울기``(도) 만큼 표지면 중심을 축으로 전체를 기울인다
                     (위가 선로에서 멀어지는 쪽이 +).
@@ -40,6 +47,7 @@ class Plate:
     entry: dict      # parametric.generate 입력 ({"생성": "판", ...})
     origin: tuple    # 기준점: 판 중심이 갈 템플릿 좌표
     matrix: tuple    # 판 좌표 → 템플릿 좌표 회전 (3×3, 행 우선)
+    rotation: tuple  # 회전 [x, y, z] (도)
 
 
 def curve_plates(kind: str) -> list[tuple[str, str]]:
@@ -72,80 +80,111 @@ def toward_track(root) -> int:
     return 1 if root[0] <= 0 else -1
 
 
-def plate_spec(config: dict, name: str, mount: str) -> dict:
-    """판 설정: '<이름>_<설치방식>' 이 있으면 그것, 없으면 '<이름>'. 벽 설치는 '_벽'."""
-    plates = config['판']
-    key = f'{name}_벽' if mount == '벽' and f'{name}_벽' in plates else name
-    if key not in plates:
+def plate_key(config: dict, name: str, mount: str) -> str:
+    """판 설정 이름: 벽 설치는 '<이름>_벽' 이 있으면 그것, 아니면 '<이름>'"""
+    key = f'{name}_벽' if mount == '벽' and f'{name}_벽' in config['판'] else name
+    if key not in config['판']:
         raise ValueError(f'표지판 설정에 판 "{key}" 이 없습니다')
-    return plates[key]
+    return key
 
 
-def plate_entry(spec: dict, thickness: float, side: str, image_side: str, back: str | None = '설정') -> dict:
-    """판 생성 입력. image_side '뒤' 면 이미지를 뒷면에 (앞면에는 설정의 뒷면 재질)."""
-    other = spec.get('뒷면') if back == '설정' else back
-    front, rear = spec['텍스처'], other
-    if image_side == '뒤':
-        front, rear = (other or side), spec['텍스처']
-    return {'생성': '판', '폭': spec['폭'], '높이': spec['높이'], '두께': thickness,
-            '앞면': front, '뒷면': rear, '옆면': side}
+def plate_spec(config: dict, name: str, mount: str) -> dict:
+    return config['판'][plate_key(config, name, mount)]
 
 
-def layout(template_name: str, spec: dict, config: dict, pole=None) -> list[Plate]:
-    """템플릿의 표지판 판들의 기준점·회전을 규칙대로 정한다.
+# ---- 자동 배치 규칙: 판 배치 데이터를 만든다 ----
 
-    pole: 기둥 (설치점 기준 기둥 아래 가운데 좌표, 높이, 지름) 또는 None.
-    """
+def auto_layout(template_name: str, spec: dict, config: dict) -> list[dict]:
+    """규칙으로 판 배치 데이터(템플릿 "표지판" 목록)를 만든다. 위치는 설치점 기준."""
     kind, _ = split_template_name(template_name)
     rule = PLATE_RULES.get(config.get('종류', '곡선표'))
     if rule is None:
         raise ValueError(f'표지판 종류 규칙이 없습니다: {config.get("종류")}')
     plates = rule(kind)
     mount = mount_of(template_name)
-    root = tuple(spec['설치점'])
+    toward = toward_track(spec['설치점'])
     if mount == '벽':
-        return _wall(plates, root, spec.get('벽기울기', 0.0), config, mount)
+        return _wall(plates, toward, spec.get('벽기울기', 0.0), config, mount)
+    pole = next((e for e in spec['부품'] if e.get('생성') == '기둥'), None)
     if pole is None:
         raise ValueError(f'{template_name}: 기둥 설치 표지인데 기둥이 없습니다')
-    return _on_pole(plates, root, pole, config, mount)
+    return _on_pole(plates, toward, pole, config, mount)
 
 
-def _on_pole(plates, root, pole, config, mount):
-    (px, py, pz), height, diameter = pole
-    radius = diameter / 2
+def _item(name, key, position, rotation, thickness, back=None):
+    item = {'이름': name, '판': key, '위치': [_r(v) for v in position], '회전': [_r(v, 3) for v in rotation],
+            '두께': _r(thickness)}
+    if back:
+        item['뒷면'] = back
+    return item
+
+
+def _r(v, digits=4):
+    v = float(round(v, digits))
+    return 0.0 if v == 0 else v
+
+
+def _on_pole(plates, toward, pole, config, mount):
+    """기둥(설치점 = 기둥 아래 가운데) 꼭대기부터 아래로 쌓는다"""
+    diameter = pole['지름']
+    base = pole.get('위치', [0, 0, 0])
     thickness = max(config['두께'], diameter + 2 * config.get('기둥여유', 0.0))
-    toward = toward_track(root)
-    side = config['옆면']
     out = []
-    y = py + height  # 기둥 꼭대기부터 아래로 쌓는다
+    y = base[1] + pole['높이']
     for name, image_side in plates:
-        spec = plate_spec(config, name, mount)
-        x = px if mount == '기둥중앙' else px + toward * (spec['폭'] / 2 - radius)
-        out.append(Plate(name, plate_entry(spec, thickness, side, image_side), (x, y - spec['높이'] / 2, pz),
-                         IDENTITY))
-        y -= spec['높이'] + config.get('간격', 0.0)
+        key = plate_key(config, name, mount)
+        w, h = config['판'][key]['폭'], config['판'][key]['높이']
+        x = base[0] + (0.0 if mount == '기둥중앙' else toward * (w / 2 - diameter / 2))
+        out.append(_item(name, key, (x, y - h / 2, base[2]), (0, 180 if image_side == '뒤' else 0, 0), thickness))
+        y -= h + config.get('간격', 0.0)
     return out
 
 
-def _wall(plates, root, tilt_degrees, config, mount):
-    toward = toward_track(root)
-    tilt = rotation_z(math.radians(toward * tilt_degrees))
+def _wall(plates, toward, tilt_degrees, config, mount):
+    """설치점 = 벽에 붙은 표지면 중심. 나머지 판은 그 위에 벽과 직각으로."""
+    tilt = toward * tilt_degrees
     thickness = config['벽두께']
-    side = config['옆면']
-    (flat_name, flat_side), flags = plates[-1], plates[:-1]
-    # 벽에 붙는 판: 기준점 = 설치점. 앞면(-z)이 선로 쪽을 보게 y축으로 돌린다 (뒷면이 벽).
-    sign = plate_spec(config, flat_name, mount)
-    face_track = rotation_y(math.radians(-90 * toward))
-    out = [Plate(flat_name, plate_entry(sign, thickness, side, flat_side, back=side), root, _mul(tilt, face_track))]
-    # 나머지 판: 벽(표지면 중심에서 선로 반대쪽으로 두께/2)과 직각, 벽에서 선로 쪽으로. 아래부터 쌓는다.
+    (flat_name, _), flags = plates[-1], plates[:-1]
+    key = plate_key(config, flat_name, mount)
+    sign = config['판'][key]
+    out = [_item(flat_name, key, (0, 0, 0), (0, -90 * toward, tilt), thickness, back=config['옆면'])]
+    tilt_m = rotation_z(math.radians(tilt))
     wall_x = -toward * thickness / 2
     y = sign['높이'] / 2 + config['벽_반경판_간격']
     for name, image_side in reversed(flags):
-        spec = plate_spec(config, name, mount)
-        local = (wall_x + toward * spec['폭'] / 2, y + spec['높이'] / 2, 0.0)
-        out.append(Plate(name, plate_entry(spec, thickness, side, image_side), _add(root, _apply(tilt, local)), tilt))
-        y += spec['높이'] + config.get('간격', 0.0)
+        key = plate_key(config, name, mount)
+        w, h = config['판'][key]['폭'], config['판'][key]['높이']
+        local = (wall_x + toward * w / 2, y + h / 2, 0.0)
+        out.append(_item(name, key, _apply(tilt_m, local), (0, 180 if image_side == '뒤' else 0, tilt), thickness))
+        y += h + config.get('간격', 0.0)
     return out
+
+
+# ---- 판 배치 데이터 → 놓을 판 ----
+
+def resolve(item: dict, root, config: dict) -> Plate:
+    """판 배치 데이터 하나 → 생성 입력·기준점(템플릿 좌표)·회전 행렬"""
+    key = item['판']
+    if key not in config['판']:
+        raise ValueError(f'{item.get("이름", key)}: 표지판 설정에 판 "{key}" 이 없습니다')
+    spec = config['판'][key]
+    entry = {'생성': '판', '폭': item.get('폭', spec['폭']), '높이': item.get('높이', spec['높이']),
+             '두께': item.get('두께', config['두께']), '앞면': spec['텍스처'],
+             '뒷면': item.get('뒷면', spec.get('뒷면')), '옆면': config['옆면']}
+    rotation = tuple(item.get('회전', (0, 0, 0)))
+    origin = tuple(r + p for r, p in zip(root, item.get('위치', (0, 0, 0))))
+    return Plate(item['이름'], entry, origin, rotation_matrix(rotation), rotation)
+
+
+def rotation_matrix(degrees) -> tuple:
+    """[x, y, z] 도 → Rz·Ry·Rx (x 축부터 돈다)"""
+    rx, ry, rz = (math.radians(d) for d in degrees)
+    return _mul(rotation_z(rz), _mul(rotation_y(ry), rotation_x(rx)))
+
+
+def rotation_x(angle: float):
+    c, s = math.cos(angle), math.sin(angle)
+    return ((1.0, 0.0, 0.0), (0.0, c, -s), (0.0, s, c))
 
 
 def rotation_y(angle: float):

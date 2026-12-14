@@ -11,7 +11,8 @@
 - 기둥: 기둥 텍스처(Metal_Corrogated) 블록과, 그 외곽 안에 들어가는 텍스처 없는 블록(마감·캡).
   파일로 쓰지 않고 높이·지름만 뽑아 파라메트릭 기둥(infrastructure/parametric.py)으로 바꾼다.
 - 표지판: 나머지 전부. 파일로 쓰지 않는다. 원래 메시에서 사각 판 부분(표지 이미지 면, R 이미지 면)만 골라
-  판 크기(폭·높이)를 뽑아 "표지판" 설정에 넣고, 위치는 infrastructure/signrules.py 규칙이 정한다.
+  판 크기(폭·높이)를 뽑아 "표지판" 설정에 넣고, 자동 배치 규칙(infrastructure/signrules.py)으로
+  템플릿마다 판 배치 데이터("표지판": 판 중심 위치·회전)를 만들어 넣는다.
   터널(벽 부착)은 표지 이미지 면에서 설치점(벽에 붙은 표지면의 판 중심)과 벽기울기를 뽑는다.
   알루미늄 테두리·브래킷·뒷판 장식 등 사각 판이 아닌 부분은 버린다.
 
@@ -324,9 +325,16 @@ def sign_config(templates):
 
 
 def build_spec(template, config):
-    """기둥이 있으면 기둥 하단이 설치점, 기초는 기둥.하단. 표지판은 적지 않는다 (규칙 배치).
+    """기둥이 있으면 기둥 하단이 설치점, 기초는 기둥.하단.
     기둥이 없으면(터널 벽부착) 표지 이미지 면에서 설치점·벽기울기를 뽑는다.
+    표지판은 자동 배치 규칙(signrules.auto_layout)으로 판 배치 데이터를 만들어 넣는다 (이후 UI 에서 자유롭게 고침).
     """
+    spec = _base_spec(template, config)
+    spec['표지판'] = signrules.auto_layout(template.name, spec, config)
+    return spec
+
+
+def _base_spec(template, config):
     by_role = {part.role: (part, pos) for part, pos in template.entries}
     if '기둥' not in by_role:
         root, tilt = wall_mount(template, config['벽두께'])
@@ -459,20 +467,27 @@ def dump_assembly(config, specs):
         head = f'    {dumps(name)}: {{{dumps(assembly.ROOT)}: {dumps(value[assembly.ROOT])}'
         if '벽기울기' in value:
             head += f', "벽기울기": {dumps(value["벽기울기"])}'
-        if not value['부품']:
-            out.append(f'{head}, "부품": []}}{comma}')
-            continue
-        out.append(f'{head}, "부품": [')
-        for m, entry in enumerate(value['부품']):
-            out.append(f'      {dumps(entry)}' + (',' if m < len(value['부품']) - 1 else ''))
-        out.append(f'    ]}}{comma}')
+        out.append(head + ',')
+        for n2, key in enumerate(('부품', '표지판')):
+            last = n2 == 1
+            entries = value.get(key, [])
+            if not entries:
+                out.append(f'      {dumps(key)}: []' + ('' if last else ','))
+                continue
+            out.append(f'      {dumps(key)}: [')
+            for m, entry in enumerate(entries):
+                out.append(f'        {dumps(entry)}' + (',' if m < len(entries) - 1 else ''))
+            out.append('      ]' + ('' if last else ','))
+        out.append(f'    }}{comma}')
     out += ['  }', '}']
     return '\n'.join(out) + '\n'
 
 
-DESCRIPTION = ('표지판: 사각 판 설정(크기·이미지)과 배치 규칙 값 — 판 위치는 infrastructure/signrules.py 규칙이 정한다. '
-               '템플릿: 이름 → 설치점과 부품(이름, parts/ 아래 경로 또는 "생성": 파라메트릭 부품, 부착점, '
-               '부착점에서의 위치 [x, y, z]). 터널은 벽기울기(도). infrastructure/assembly.py 참고')
+DESCRIPTION = ('표지판: 사각 판 설정(크기·이미지)과 자동 배치 규칙 값. '
+               '템플릿: 이름 → 설치점, 부품(이름, parts/ 아래 경로 또는 "생성": 파라메트릭 부품, 부착점, '
+               '부착점에서의 위치 [x, y, z]), 표지판(판마다 판 설정 이름, 판 중심 위치 [x, y, z](설치점 기준), '
+               '회전 [x, y, z](도), 두께 — 처음엔 자동 배치 규칙이 만들고 이후 자유롭게 고친다). 터널은 벽기울기(도). '
+               'infrastructure/assembly.py, infrastructure/signrules.py 참고')
 
 
 def main():

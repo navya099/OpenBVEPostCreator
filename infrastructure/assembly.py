@@ -25,19 +25,23 @@ assembly.json::
           "부품": [
             {"이름": "기둥", "생성": "기둥", "높이": 1.88, "지름": 0.06, "부착": "설치점", "위치": [0, 0, 0]},
             {"이름": "기초", "부품": "기초/베이스플레이트", "부착": "기둥.하단", "위치": [-0.002, 0.25, -0.001]}
+          ],
+          "표지판": [
+            {"이름": "반경판", "판": "반경판", "위치": [0.0, 1.73, 0.0], "회전": [0, 0, 0], "두께": 0.066},
+            {"이름": "표지면", "판": "표지면", "위치": [0.0, 1.48, 0.0], "회전": [0, 0, 0], "두께": 0.066}
           ]
         },
-        "SP_터널용": {"설치점": [-2.798, 1.599, -0.028], "벽기울기": 5.5, "부품": []}
+        "SP_터널용": {"설치점": [-2.798, 1.599, -0.028], "벽기울기": 5.5, "부품": [], "표지판": [...]}
       }
     }
 
 - ``부착``: ``설치점`` 또는 ``<앞에 나온 부품 이름>.<하단|상단>``. 부품 기준점 = 부착점 + ``위치``.
 - ``생성``: 부품 파일 대신 코드로 만드는 파라메트릭 부품 (``infrastructure/parametric.py``).
 - ``높이`` (선택, 부품 파일): 부품을 세로로 늘이거나 줄여 그 높이로 만든다.
-- 표지판 판(반경판·표지면 등)은 템플릿에 적지 않는다. 판은 중심이 원점으로 만들어지고, 템플릿 이름(주요점·구조물)과
-  기둥 치수로 ``signrules.layout`` 이 기준점(판 중심 위치)·회전을 정한다. ``attach_plate`` 가 판 중심을 기준점에 놓는다.
-  판의 부착점은 ``중심`` 하나뿐이다. 기둥 높이를 바꾸면 기준점이 기둥 꼭대기를 따라간다.
-  터널은 ``설치점`` 이 벽에 붙은 표지면의 기준점(판 중심)이다.
+- ``표지판``: 판 배치 데이터 (판마다 ``판`` 설정 이름, 판 중심 ``위치`` (설치점 기준), ``회전`` [x, y, z]°, ``두께``).
+  판은 중심이 원점으로 만들어지고, ``attach_plate`` 가 판 중심을 ``설치점 + 위치`` 에 놓고 돌린다. 판끼리·판과 기둥 사이
+  부착 관계는 없어 UI 에서 판마다 자유롭게 옮기고 돌릴 수 있다. 목록이 없으면 ``signrules.auto_layout`` 규칙으로 만든다
+  (처음 만들 때 이 규칙 결과를 저장해 둔다). 터널은 ``설치점`` 이 벽에 붙은 표지면의 판 중심이다.
 - 표지면 텍스처는 ``표지.png`` 로 두고, 조립할 때 템플릿의 주요점 이름(SP_토공용 → ``SP.png``)으로
   바꾼다. 그 뒤의 텍스처 치환(``SP.png`` → ``IP3_SP.png`` 등)은 일반 템플릿과 같다.
 """
@@ -63,6 +67,7 @@ class PlacedPart:
     scale_y: float      # 세로 배율 (높이 지정 시)
     points: dict        # 부착점 이름 → 템플릿 좌표
     lines: list         # 템플릿 좌표로 옮긴 CSV 줄
+    rotation: tuple = (0.0, 0.0, 0.0)   # 회전 [x, y, z] (도, 표지판 판)
 
 
 def _load(source_directory: str) -> dict:
@@ -130,14 +135,18 @@ def place(source_directory: str, template_name: str, spec: dict | None = None,
             points={'하단': origin, '상단': (origin[0], origin[1] + top, origin[2])},
             lines=transform_lines(lines, origin, scale_y))
     if signs:
-        pole_entry = next((e for e in spec['부품'] if e.get('생성') == '기둥'), None)
-        pole = None
-        if pole_entry:
-            pole = (placed[pole_entry['이름']].origin, pole_entry['높이'], pole_entry['지름'])
-        for plate in signrules.layout(template_name, spec, signs, pole):
-            _check_name(template_name, plate.name, placed)
-            placed[plate.name] = attach_plate(plate)
+        root = tuple(spec[ROOT])
+        for item in sign_layout(template_name, spec, signs):
+            _check_name(template_name, item['이름'], placed)
+            placed[item['이름']] = attach_plate(signrules.resolve(item, root, signs))
     return list(placed.values())
+
+
+def sign_layout(template_name: str, spec: dict, signs: dict) -> list[dict]:
+    """판 배치 데이터: 템플릿의 "표지판" 목록 (사용자가 고친 값). 없으면 자동 배치 규칙으로 만든다."""
+    if '표지판' in spec:
+        return spec['표지판']
+    return signrules.auto_layout(template_name, spec, signs)
 
 
 def attach_plate(plate: signrules.Plate) -> PlacedPart:
@@ -145,7 +154,7 @@ def attach_plate(plate: signrules.Plate) -> PlacedPart:
     lines = parametric.generate(plate.entry)
     return PlacedPart(name=plate.name, part='생성:판', origin=plate.origin, scale_y=1.0,
                       points={'중심': plate.origin},
-                      lines=transform_lines(lines, plate.origin, matrix=plate.matrix))
+                      lines=transform_lines(lines, plate.origin, matrix=plate.matrix), rotation=plate.rotation)
 
 
 def _check_name(template_name, name, placed):

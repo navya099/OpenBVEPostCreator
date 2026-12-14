@@ -167,6 +167,7 @@ def test_radius_image_faces_entering_train(kind, face, structure):
 def test_tunnel_wall_tilt():
     """벽기울기는 표지면 중심(설치점)을 축으로 돈다: 위가 선로(+x)에서 멀어진다"""
     spec = _spec('BC_터널용')
+    del spec['표지판']                      # 자동 배치 규칙으로
     tilted = _by_name(assembly.place(SEMI, 'BC_터널용', spec))
     spec['벽기울기'] = 0.0
     upright = _by_name(assembly.place(SEMI, 'BC_터널용', spec))
@@ -182,8 +183,9 @@ def test_tunnel_wall_tilt():
 
 
 def test_pole_height_moves_sign():
-    """기둥 높이를 바꾸면 판들이 기둥 꼭대기를 따라간다"""
+    """자동 배치 규칙은 기둥 꼭대기를 기준으로 판을 놓는다"""
     spec = _spec('BC_토공용')
+    del spec['표지판']
     before = _by_name(assembly.place(SEMI, 'BC_토공용', spec))
     height = before['기둥'].points['상단'][1] - before['기둥'].origin[1]
     next(e for e in spec['부품'] if e['이름'] == '기둥')['높이'] = height + 0.5
@@ -198,14 +200,97 @@ def test_pole_height_moves_sign():
 def test_sign_size_change():
     """표지판 설정의 판 크기만 바꾸면 판이 바뀌고, 아래 판의 기준점은 그만큼 내려간다"""
     signs = copy.deepcopy(assembly.load_sign_config(SEMI))
-    before = _by_name(assembly.place(SEMI, 'SP_토공용', signs=signs))
+    spec = _spec('SP_토공용')
+    del spec['표지판']
+    before = _by_name(assembly.place(SEMI, 'SP_토공용', spec, signs))
     signs['판']['반경판']['높이'] = 0.4
     signs['판']['표지면']['폭'] = 0.45
-    after = _by_name(assembly.place(SEMI, 'SP_토공용', signs=signs))
+    after = _by_name(assembly.place(SEMI, 'SP_토공용', spec, signs))
     box = _box(after['표지면'].lines)
     assert box[0][1] - box[0][0] == pytest.approx(0.45)
     assert after['표지면'].origin[1] - before['표지면'].origin[1] == pytest.approx(-0.1)
     assert after['반경판'].origin[1] - before['반경판'].origin[1] == pytest.approx(-0.05)  # 위 가장자리는 기둥 꼭대기
+
+
+def test_stored_layout_is_rule_result():
+    """assembly.json 의 판 배치 데이터는 처음 자동 배치 규칙이 만든 그대로다"""
+    signs = assembly.load_sign_config(SEMI)
+    for name, spec in assembly.load_assembly(SEMI).items():
+        stored = spec['표지판']
+        rest = {k: v for k, v in spec.items() if k != '표지판'}
+        assert stored == signrules.auto_layout(name, rest, signs), name
+        assert assembly.sign_layout(name, rest, signs) == stored
+
+
+def _plate_layout(template):
+    spec = _spec(template)
+    return spec, {item['이름']: item for item in spec['표지판']}
+
+
+def test_move_one_plate():
+    """판 하나의 위치만 바꾸면 그 판만 움직인다 (판끼리·기둥과 부착 관계 없음)"""
+    spec, items = _plate_layout('BC_토공용')
+    before = _by_name(assembly.place(SEMI, 'BC_토공용', spec))
+    items['반경판']['위치'] = [items['반경판']['위치'][0] + 0.3, items['반경판']['위치'][1] - 0.8, 0.0]
+    after = _by_name(assembly.place(SEMI, 'BC_토공용', spec))
+    moved = [a - b for a, b in zip(after['반경판'].origin, before['반경판'].origin)]
+    assert moved == pytest.approx([0.3, -0.8, 0.0])
+    assert [a - b for a, b in zip(_box(after['반경판'].lines)[0], _box(before['반경판'].lines)[0])] == pytest.approx([0.3, 0.3])
+    for name in ('표지면', '기둥'):
+        assert after[name].origin == before[name].origin and after[name].lines == before[name].lines
+
+
+def test_rotate_one_plate():
+    """회전 z 90 이면 판 중심은 그대로, 가로·세로가 바뀐다"""
+    spec, items = _plate_layout('SP_토공용')
+    items['표지면']['회전'] = [0, 0, 90]
+    plate = _by_name(assembly.place(SEMI, 'SP_토공용', spec))['표지면']
+    box = _box(plate.lines)
+    assert [(lo + hi) / 2 for lo, hi in box] == pytest.approx(list(plate.origin), abs=1e-4)
+    assert box[0][1] - box[0][0] == pytest.approx(0.2) and box[1][1] - box[1][0] == pytest.approx(0.3)
+    assert plate.rotation == (0, 0, 90)
+
+
+def test_flip_plate_turns_image_around():
+    """회전 y 180 이면 이미지가 뒤(+z)를 본다 — PS·EC 반경판이 이렇게 만들어진다"""
+    spec, items = _plate_layout('BC_토공용')
+    assert _image_normal(_by_name(assembly.place(SEMI, 'BC_토공용', spec))['반경판'], 'R.png') == {(0.0, 0.0, -1.0)}
+    items['반경판']['회전'] = [0, 180, 0]
+    assert _image_normal(_by_name(assembly.place(SEMI, 'BC_토공용', spec))['반경판'], 'R.png') == {(0.0, 0.0, 1.0)}
+
+
+def test_add_plates_freely():
+    """기둥 하나에 판을 더 붙일 수 있다 (같은 판 설정을 여러 번, 이름만 다르게)"""
+    spec, items = _plate_layout('PC_토공용')
+    spec['표지판'] += [
+        {'이름': '표지면_뒤', '판': '표지면', '위치': [0.0, 0.8, 0.0], '회전': [0, 180, 0]},
+        {'이름': '반경판_옆', '판': '반경판', '위치': [0.4, 1.0, 0.0], '회전': [0, 90, 0], '두께': 0.02},
+    ]
+    placed = _by_name(assembly.place(SEMI, 'PC_토공용', spec))
+    assert {'표지면', '표지면_뒤', '반경판_옆'} <= set(placed)
+    side = _box(placed['반경판_옆'].lines)       # y 90: 폭이 z 로, 두께가 x 로
+    assert side[2][1] - side[2][0] == pytest.approx(0.5) and side[0][1] - side[0][0] == pytest.approx(0.02)
+    assert placed['반경판_옆'].origin == pytest.approx(tuple(r + d for r, d in zip(spec['설치점'], [0.4, 1.0, 0.0])))
+
+
+def test_stored_layout_ignores_pole_change():
+    """판 배치 데이터가 있으면 기둥을 바꿔도 판은 사용자가 둔 자리 그대로다"""
+    spec, _ = _plate_layout('BC_토공용')
+    before = _by_name(assembly.place(SEMI, 'BC_토공용', spec))
+    next(e for e in spec['부품'] if e['이름'] == '기둥')['높이'] = 3.0
+    after = _by_name(assembly.place(SEMI, 'BC_토공용', spec))
+    assert after['표지면'].origin == before['표지면'].origin
+
+
+@pytest.mark.parametrize('item, message', [
+    ({'이름': '표지면', '판': '표지면', '위치': [0, 0, 0]}, '겹칩니다'),
+    ({'이름': '새판', '판': '없는판', '위치': [0, 0, 0]}, '없는판'),
+])
+def test_bad_plate_item(item, message):
+    spec, _ = _plate_layout('PC_토공용')
+    spec['표지판'].append(item)
+    with pytest.raises(ValueError, match=message):
+        assembly.place(SEMI, 'PC_토공용', spec)
 
 
 def test_sign_name_clash():
