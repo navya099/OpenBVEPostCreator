@@ -61,7 +61,7 @@ class FakeDialogs:
 
 
 def _ready_state(**kw):
-    s = AppState(target_directory='t', structure_excel_path='s.xlsx', offset={'토공': (0, 0)},
+    s = AppState(start_station=0, end_station=1000, target_directory='t', structure_excel_path='s.xlsx', offset={'토공': (0, 0)},
                  track_mode='single', track_direction={'main': -1}, track_index={'main': 0})
     for k, v in kw.items():
         setattr(s, k, v)

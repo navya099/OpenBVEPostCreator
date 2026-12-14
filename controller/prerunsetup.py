@@ -11,12 +11,22 @@ class PreRunSetup:
     def run(self) -> bool:
         """모든 사전 단계가 성공하면 True, 취소/검증 실패 시 False"""
         try:
-            return (self.preset_alignment_type()
+            return (self.validate_stations()
+                    and self.preset_alignment_type()
                     and self.preset_posttype()
                     and self.validate())
         except Exception as e:
             self.log(f"사전 설정 중 오류: {e}")
             return False
+
+    def validate_stations(self) -> bool:
+        """측점 입력 확인 (노선/제표 선택 대화상자를 띄우기 전에)"""
+        if self.state.end_station <= self.state.start_station:
+            self.log(f"❌ 끝 측점({self.state.end_station})은 시작 측점({self.state.start_station})보다 커야 합니다")
+            return False
+        if self.state.is_reverse and self.state.isbrokenchain and self.state.brokenchain:
+            self.log("역방향에서는 '역방향 시작 측점'이 운영측점을 정하므로 파정 값은 쓰지 않습니다.")
+        return True
 
     def preset_alignment_type(self) -> bool:
         alignment = self.dialogs.select_option_list(ALIGNMENT_TYPES)

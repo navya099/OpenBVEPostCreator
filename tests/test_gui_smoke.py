@@ -14,6 +14,7 @@ import pandas as pd
 import pytest
 
 tk = pytest.importorskip('tkinter')
+import tkinter.ttk  # noqa: E402,F401
 import tkinter.font  # noqa: E402,F401
 
 from config import KM_PATHS  # noqa: E402
@@ -122,6 +123,36 @@ def _disabled(btn):
     return btn.instate(['disabled'])
 
 
+FIELDS = ['시작 측점', '끝 측점', '파정 값', '역방향 시작 측점', '시작 인덱스']
+
+
+def _entry(app, name):
+    """입력란 (화면 순서: 시작 측점, 끝 측점, 파정 값, 역방향 시작 측점, 시작 인덱스)"""
+    entries = [w for w in _walk(app) if isinstance(w, tk.Entry)]
+    return entries[FIELDS.index(name)]
+
+
+def _type(app, **values):
+    """사용자가 입력하듯 값을 넣는다. 비활성 칸에는 입력되지 않는다."""
+    for name, value in values.items():
+        entry = _entry(app, name.replace('_', ' '))
+        entry.delete(0, 'end')
+        entry.insert(0, str(value))
+    app.update()
+
+
+def _check(app, text, on=True):
+    box = next(w for w in _walk(app) if isinstance(w, tk.ttk.Checkbutton) and w.cget('text') == text)
+    if box.instate(['selected']) != on:
+        box.invoke()
+    app.update()
+    return box
+
+
+def _enabled(entry):
+    return str(entry.cget('state')) == 'normal'
+
+
 @pytest.fixture
 def make_app(monkeypatch):
     import gui.gui as gui_module
@@ -154,6 +185,7 @@ def test_main_window_builds(make_app):
 
 def test_run_cancelled_logs_and_keeps_window(make_app):
     app = make_app(FakeDialogs(options=[None]))
+    _type(app, 시작_측점=0, 끝_측점=1000)
     _button(app, '작업 시작').invoke()
     app.update()
     log = _log(app)
@@ -163,6 +195,7 @@ def test_run_cancelled_logs_and_keeps_window(make_app):
 
 def test_run_missing_settings_reports_them(make_app):
     app = make_app(FakeDialogs(options=['도시철도', '거리표']))
+    _type(app, 시작_측점=0, 끝_측점=1000)
     _button(app, '작업 시작').invoke()
     app.update()
     log = _log(app)
@@ -192,10 +225,7 @@ def test_full_run_through_gui(posttype, make_app, tmp_path, fallback_font):
     app = make_app(dialogs)
 
     # 입력란: 시작 측점, 끝 측점, 파정 값, 역방향 시작 측점, 시작 인덱스 순
-    entries = [w for w in _walk(app) if isinstance(w, tk.Entry)]
-    for entry, value in zip(entries, ['900', '2200', '0', '0', '100']):
-        entry.delete(0, 'end')
-        entry.insert(0, value)
+    _type(app, 시작_측점=900, 끝_측점=2200, 시작_인덱스=100)
 
     for text in ['대상 디렉터리 설정', '구조물 엑셀 파일 선택', 'INFO 경로 선택', '오프셋 설정', '선로 설정']:
         _button(app, text).invoke()
@@ -283,3 +313,79 @@ def test_log_area_visible_at_minimum_size(make_app):
     box = next(w for w in _walk(app) if isinstance(w, tk.Text))
     line_height = tk.font.Font(font=box.cget('font')).metrics('linespace')
     assert box.winfo_height() >= 4 * line_height, (box.winfo_height(), line_height)
+
+
+# ── 파정·역방향 입력 ─────────────────────────────────────────────────────
+
+def test_brokenchain_and_reverse_input_states(make_app):
+    app = make_app(FakeDialogs())
+    bc, rs = _entry(app, '파정 값'), _entry(app, '역방향 시작 측점')
+    bc_check = _check(app, '파정 사용', on=False)
+    # 기본: 정방향, 파정 미사용 → 둘 다 비활성
+    assert not _enabled(bc) and not _enabled(rs)
+
+    _check(app, '파정 사용', on=True)
+    assert _enabled(bc) and not _enabled(rs)
+
+    # 역방향: 파정은 쓰지 않으므로 파정 체크·입력 비활성, 역방향 시작 측점 활성
+    _check(app, '역방향', on=True)
+    assert not _enabled(bc) and _enabled(rs) and bc_check.instate(['disabled'])
+
+    _check(app, '역방향', on=False)
+    assert _enabled(bc) and not _enabled(rs) and not bc_check.instate(['disabled'])
+
+
+def _preview(app):
+    app.update()
+    return app.widget.station_preview.cget('text')
+
+
+def test_station_preview_shows_operational_stations(make_app):
+    app = make_app(FakeDialogs())
+    _type(app, 시작_측점=123000, 끝_측점=124000)
+    assert '설계 123+000.00 → 123+000.00' in _preview(app)
+
+    _check(app, '파정 사용')
+    _type(app, 파정_값=-19345.34)
+    text = _preview(app)
+    assert '정방향 + 파정' in text
+    assert '설계 123+000.00 → 103+654.66' in text and '설계 124+000.00 → 104+654.66' in text
+
+    _check(app, '역방향')
+    _type(app, 역방향_시작_측점=103654.66)
+    text = _preview(app)
+    assert '역방향' in text
+    # 역방향: 설계 끝 = 역방향 시작 측점, 설계 시작 = 역방향 시작 측점 + 구간 길이 (파정 무시)
+    assert '설계 123+000.00 → 104+654.66' in text and '설계 124+000.00 → 103+654.66' in text
+
+    _type(app, 끝_측점='12a')
+    assert '끝 측점에 숫자를 입력하세요' in _preview(app)
+    _type(app, 끝_측점=100)
+    assert '끝 측점이 시작 측점보다 커야' in _preview(app)
+
+
+@pytest.mark.parametrize('values, message', [
+    ({'시작_측점': 'abc', '끝_측점': 1000}, '시작 측점에 숫자를 입력하세요'),
+    ({'시작_측점': 1000, '끝_측점': 1000}, '끝 측점(1000.0)은 시작 측점(1000.0)보다 커야'),
+])
+def test_invalid_station_input_stops_before_dialogs(make_app, values, message):
+    dialogs = FakeDialogs(options=['도시철도', '거리표'])
+    app = make_app(dialogs)
+    _type(app, **values)
+    _button(app, '작업 시작').invoke()
+    assert message in _log(app)
+    assert not dialogs.calls  # 노선/제표 선택 창을 띄우지 않는다
+
+
+def test_reverse_run_does_not_pass_brokenchain(make_app, monkeypatch):
+    app = make_app(FakeDialogs())
+    monkeypatch.setattr(app.controller, 'prepare', lambda: False)
+    _type(app, 시작_측점=0, 끝_측점=1000)
+    _check(app, '파정 사용')
+    _type(app, 파정_값=-50)
+    _check(app, '역방향')
+    _type(app, 역방향_시작_측점=500)
+    _button(app, '작업 시작').invoke()
+    state = app.controller.state
+    assert (state.is_reverse, state.reverse_start, state.isbrokenchain, state.effective_brokenchain) == \
+        (True, 500.0, False, 0.0)

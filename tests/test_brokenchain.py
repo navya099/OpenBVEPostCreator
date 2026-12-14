@@ -151,3 +151,22 @@ def test_c3d_vip_station_not_shifted(tmp_path):
     cols = ['번호', 'PVI 측점', '종단 진입부 경사', '종단 진출부 경사', '종단 원곡선 유형', '종단 원곡선 길이', '원곡선 반지름']
     pd.DataFrame([[1, 123500, 0, 5, '오목형', 40, 8000]], columns=cols).to_excel(path, index=False)
     assert [v.VIP_STA for v in C3DVIPDATABuilder().build(str(path))] == [123500]
+
+
+def test_operational_range():
+    from common.stationmanager import StationManager
+    assert StationManager.operational_range(123000, 124000, -19345.34) == pytest.approx((103654.66, 104654.66))
+    # 역방향은 파정 무시, 설계 끝 = 역방향 시작 측점
+    assert StationManager.operational_range(0, 12077.5, 999, True, 123629.5) == (135707, 123629.5)
+
+
+def test_prerun_station_validation():
+    from controller.prerunsetup import PreRunSetup
+
+    class NoDialogs:
+        def select_option_list(self, options):
+            raise AssertionError('대화상자를 띄우면 안 됨')
+
+    logs = []
+    assert PreRunSetup(NoDialogs(), AppState(start_station=1000, end_station=1000), logs.append).run() is False
+    assert '끝 측점' in logs[-1]

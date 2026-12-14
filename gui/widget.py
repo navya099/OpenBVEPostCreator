@@ -4,6 +4,8 @@ import threading
 import tkinter as tk
 from tkinter import ttk
 
+from common.stationmanager import StationManager
+
 # 로그 영역 최소 줄 수와 창 최소 높이 (로그가 찌그러지지 않는 높이)
 LOG_LINES = 6
 MIN_HEIGHT = 700
@@ -146,7 +148,9 @@ class GUIWidget:
         )
         style.map("TCheckbutton",
             background=[("active", COLORS["bg"])],
-            foreground=[("active", COLORS["text"])],
+            foreground=[("disabled", COLORS["border"]), ("active", COLORS["text"])],
+            indicatorbackground=[("disabled", COLORS["panel"])],
+            indicatorforeground=[("disabled", COLORS["border"])],
         )
 
         # Separator
@@ -197,17 +201,26 @@ class GUIWidget:
         station_grid = tk.Frame(left, bg=COLORS["bg"])
         station_grid.pack(fill="x", pady=(6, 0))
 
-        self.start_station_var = tk.DoubleVar(value=79500)
-        self.end_station_var   = tk.DoubleVar(value=90158)
+        self.start_station_var = tk.DoubleVar(value=0.0)
+        self.end_station_var   = tk.DoubleVar(value=0.0)
         self.brokenchain_var   = tk.DoubleVar(value=0.0)
-        self.reverse_start_station_var = tk.DoubleVar(value=45683)
+        self.reverse_start_station_var = tk.DoubleVar(value=0.0)
         self.start_index_var   = tk.IntVar(value=4025)
 
-        self._field_row(station_grid, 0, "시작 측점",      self.start_station_var)
-        self._field_row(station_grid, 1, "끝 측점",        self.end_station_var)
-        self._field_row(station_grid, 2, "파정 값",        self.brokenchain_var)
-        self._field_row(station_grid, 3, "역방향 시작 측점", self.reverse_start_station_var)
-        self._field_row(station_grid, 4, "시작 인덱스",    self.start_index_var)
+        self._field_row(station_grid, 0, "시작 측점", self.start_station_var, "설계측점 (노선 파일 기준)")
+        self._field_row(station_grid, 1, "끝 측점", self.end_station_var, "설계측점")
+        self.brokenchain_entry = self._field_row(
+            station_grid, 2, "파정 값", self.brokenchain_var, "운영측점 − 설계측점")
+        self.reverse_start_entry = self._field_row(
+            station_grid, 3, "역방향 시작 측점", self.reverse_start_station_var, "설계 끝 지점의 운영측점")
+        self._field_row(station_grid, 4, "시작 인덱스", self.start_index_var, ".freeobj 첫 번호")
+
+        # 표지판에 적힐 측점(운영측점) 미리보기
+        self.station_preview = tk.Label(
+            left, text="", bg=COLORS["bg"], fg=COLORS["text_muted"],
+            font=("Helvetica Neue", 10), justify="left", anchor="w",
+        )
+        self.station_preview.pack(fill="x", pady=(10, 0))
 
         # 구분선
         tk.Frame(body, bg=COLORS["border"], width=1).pack(
@@ -233,6 +246,13 @@ class GUIWidget:
         chk2 = ttk.Checkbutton(opt_frame, text="파정 사용", variable=self.is_brokenchain_var)
         chk2.state(["!alternate"])
         chk2.pack(anchor="w", pady=3)
+        self.brokenchain_check = chk2
+
+        # 옵션/측점 입력이 바뀌면 입력란 활성 상태와 미리보기를 갱신
+        for var in (self.is_reverse_var, self.is_brokenchain_var, self.start_station_var,
+                    self.end_station_var, self.brokenchain_var, self.reverse_start_station_var):
+            var.trace_add("write", lambda *_: self._update_station_inputs())
+        self._update_station_inputs()
 
         # ─ 파일/경로 설정 ─
         tk.Frame(right, bg=COLORS["border"], height=1).pack(fill="x", pady=8)
@@ -333,7 +353,7 @@ class GUIWidget:
         ).pack(anchor="w")
 
     # ── 헬퍼: 입력 행 (레이블 + 엔트리) ──────────────────────────────────
-    def _field_row(self, parent, row, label_text, variable):
+    def _field_row(self, parent, row, label_text, variable, hint=None):
         tk.Label(
             parent,
             text=label_text,
@@ -357,8 +377,62 @@ class GUIWidget:
             highlightbackground=COLORS["border"],
             highlightcolor=COLORS["accent"],
             highlightthickness=1,
+            disabledbackground=COLORS["panel"],
+            disabledforeground=COLORS["text_muted"],
         )
         entry.grid(row=row, column=1, sticky="w", pady=4)
+        if hint:
+            tk.Label(
+                parent, text=hint, bg=COLORS["bg"], fg=COLORS["text_muted"],
+                font=("Helvetica Neue", 9), anchor="w",
+            ).grid(row=row, column=2, sticky="w", padx=(10, 0))
+        return entry
+
+    # ── 파정/역방향 입력 상태 ─────────────────────────────────────────────
+    def _update_station_inputs(self):
+        reverse = self.is_reverse_var.get()
+        use_bc = self.is_brokenchain_var.get()
+        # 역방향: '역방향 시작 측점'이 운영측점을 정하므로 파정은 쓰지 않는다
+        self.brokenchain_check.state(["disabled"] if reverse else ["!disabled"])
+        self.brokenchain_entry.configure(state="normal" if (use_bc and not reverse) else "disabled")
+        self.reverse_start_entry.configure(state="normal" if reverse else "disabled")
+        self.station_preview.configure(text=self._station_preview_text())
+
+    def _station_preview_text(self):
+        try:
+            values = self._read_station_inputs()
+        except ValueError as e:
+            return f"⚠ {e}"
+        start, end = values["start_station"], values["end_station"]
+        if end <= start:
+            return "⚠ 끝 측점이 시작 측점보다 커야 합니다"
+        first, last = StationManager.operational_range(
+            start, end, values["brokenchain"] if values["isbrokenchain"] else 0.0,
+            values["is_reverse"], values["reverse_start"])
+        fmt = StationManager.format_distance
+        direction = "역방향" if values["is_reverse"] else ("정방향 + 파정" if values["isbrokenchain"] else "정방향")
+        return (f"표지판 측점({direction}): 설계 {fmt(start)} → {fmt(first)},  설계 {fmt(end)} → {fmt(last)}\n"
+                f"오브젝트 위치는 설계측점 그대로 기록됩니다.")
+
+    def _read_station_inputs(self) -> dict:
+        """입력란 값을 읽는다. 숫자가 아니면 어느 칸인지 담아 ValueError."""
+        def number(var, name, kind=float):
+            try:
+                return kind(var.get())
+            except (tk.TclError, ValueError):
+                raise ValueError(f"{name}에 숫자를 입력하세요") from None
+
+        reverse = bool(self.is_reverse_var.get())
+        use_bc = bool(self.is_brokenchain_var.get()) and not reverse
+        return {
+            "start_station": number(self.start_station_var, "시작 측점"),
+            "end_station":   number(self.end_station_var, "끝 측점"),
+            "is_reverse":    reverse,
+            "reverse_start": number(self.reverse_start_station_var, "역방향 시작 측점") if reverse else 0.0,
+            "isbrokenchain": use_bc,
+            "brokenchain":   number(self.brokenchain_var, "파정 값") if use_bc else 0.0,
+            "start_index":   number(self.start_index_var, "시작 인덱스", int),
+        }
 
     # ── 헬퍼: 아이콘 버튼 ────────────────────────────────────────────────
     def _icon_button(self, parent, text, command, style):
@@ -410,16 +484,12 @@ class GUIWidget:
         self.controller.set_target_directory()
 
     def on_run(self):
-        gui_state = {
-            "start_station": self.start_station_var.get(),
-            "end_station":   self.end_station_var.get(),
-            "reverse_start": self.reverse_start_station_var.get(),
-            "is_reverse":    self.is_reverse_var.get(),
-            "isbrokenchain": self.is_brokenchain_var.get(),
-            "brokenchain":   self.brokenchain_var.get(),
-            "start_index":   self.start_index_var.get(),
-        }
         if self.is_running:
+            return
+        try:
+            gui_state = self._read_station_inputs()
+        except ValueError as e:
+            self.write_log(f"❌ {e}")
             return
         self.controller.update_state(gui_state)
         # 노선/제표 선택 대화상자와 설정 검증은 GUI 스레드에서

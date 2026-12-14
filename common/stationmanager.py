@@ -9,6 +9,21 @@ class StationManager:
         return reverse_start + forward_end - station
 
     @staticmethod
+    def operational_range(start, end, brokenchain=0.0, is_reverse=False, reverse_start=0.0):
+        """설계 시작/끝 지점의 운영측점 (표지판에 적히는 측점)
+
+        정방향: 운영 = 설계 + 파정
+        역방향: 운영 = 역방향 시작 측점 + 설계 끝 - 설계 (파정 미사용)
+        Returns:
+            (설계 시작 지점의 운영측점, 설계 끝 지점의 운영측점)
+        """
+        if is_reverse:
+            return (StationManager.to_reverse_station(end, reverse_start, start),
+                    StationManager.to_reverse_station(end, reverse_start, end))
+        bc = brokenchain or 0.0
+        return start + bc, end + bc
+
+    @staticmethod
     def apply_brokenchain(origin_station, brokenchain):
         """측점에 파정 적용"""
         return origin_station + brokenchain
