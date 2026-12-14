@@ -95,6 +95,27 @@ class FileSystemService:
         return copied, overwritten
 
     @staticmethod
+    def copy_named_files(source_directory, target_directory, filenames):
+        """지정한 이름의 파일만 원본 폴더에서 대상 폴더로 복사 (대상의 기존 파일은 유지, 같은 이름만 덮어씀)
+
+        :return: (복사한 파일 수, 그중 덮어쓴 파일 수, 원본 폴더에 없는 파일명 목록)
+        """
+        os.makedirs(target_directory, exist_ok=True)
+        copied = overwritten = 0
+        missing = []
+        for filename in dict.fromkeys(filenames):  # 순서 유지 중복 제거
+            source_path = FileSystemService.find_file(source_directory, filename)
+            if not os.path.isfile(source_path):
+                missing.append(filename)
+                continue
+            target_path = os.path.join(target_directory, filename)
+            if os.path.exists(target_path):
+                overwritten += 1
+            shutil.copy2(source_path, target_path)
+            copied += 1
+        return copied, overwritten, missing
+
+    @staticmethod
     def create_txt(output_file, data):
         with open(output_file, 'w', encoding='utf-8') as file:
             for line in data:

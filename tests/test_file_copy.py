@@ -15,10 +15,19 @@ def _make_work(tmp_path):
     work = tmp_path / 'work'
     work.mkdir()
     (work / 'km_post.txt').write_text('new', encoding='utf-8')
-    (work / '1000.csv').write_text('csv', encoding='utf-8')
+    (work / '1000.csv').write_text(
+        'CreateMeshBuilder,\nLoadTexture, 1000.png, night.png,\nLoadTexture, Aluminum.jpg,\n'
+        ';LoadTexture, commented.png,\n', encoding='utf-8')
     (work / '1000.png').write_bytes(b'png')
+    (work / 'night.png').write_bytes(b'night')
+    (work / 'Aluminum.jpg').write_bytes(b'jpg')
+    (work / 'unused.jpg').write_bytes(b'x')            # 어떤 CSV도 참조하지 않는 템플릿 이미지
+    (work / 'km표-수정됨.png').write_bytes(b'x')        # 중간 작업 파일
     (work / 'temp.dxf').write_text('dxf', encoding='utf-8')
     return work
+
+
+RESULT_FILES = ['1000.csv', '1000.png', 'Aluminum.jpg', 'km_post.txt', 'night.png']
 
 
 def test_copy_result_keeps_existing_target_files(tmp_path):
@@ -29,21 +38,28 @@ def test_copy_result_keeps_existing_target_files(tmp_path):
     (target / 'sub' / 'texture.png').write_bytes(b'keep')
     (target / 'km_post.txt').write_text('old', encoding='utf-8')
 
-    copied, overwritten = _manager(work, target).copy_result_files()
+    result = _manager(work, target).copy_result_files()
 
-    assert (copied, overwritten) == (3, 1)
+    assert (result.copied, result.overwritten, result.missing) == (5, 1, [])
     assert (target / 'user_object.csv').read_text(encoding='utf-8') == 'keep'
     assert (target / 'sub' / 'texture.png').read_bytes() == b'keep'
     assert (target / 'km_post.txt').read_text(encoding='utf-8') == 'new'   # 같은 이름은 덮어씀
-    assert not (target / 'temp.dxf').exists()                             # 제외 확장자
     assert not work.exists()                                              # 작업 폴더는 정리
 
 
-def test_copy_result_creates_missing_target(tmp_path):
+def test_copy_result_copies_only_referenced_textures(tmp_path):
     work = _make_work(tmp_path)
     target = tmp_path / 'new_target'
-    assert _manager(work, target).copy_result_files() == (3, 0)
-    assert sorted(os.listdir(target)) == ['1000.csv', '1000.png', 'km_post.txt']
+    result = _manager(work, target).copy_result_files()
+    assert sorted(os.listdir(target)) == RESULT_FILES
+    assert result.missing == []
+
+
+def test_copy_result_reports_missing_texture(tmp_path):
+    work = _make_work(tmp_path)
+    (work / 'night.png').unlink()
+    result = _manager(work, tmp_path / 't').copy_result_files()
+    assert result.missing == ['night.png']
 
 
 @pytest.mark.parametrize('target_rel', ['work', 'work/inner'])

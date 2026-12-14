@@ -21,6 +21,10 @@ _FALLBACK_FONTS = [
 ]
 FALLBACK_FONT = next((f for f in _FALLBACK_FONTS if os.path.exists(f)), None)
 
+# 소스 CSV에서 생성 이미지 이름으로 치환되어야 하는 텍스처
+TEMPLATE_PLACEHOLDERS = {'R.png', 'km표.png', 'm표.png'} | {
+    f'{t}.png' for t in ['SP', 'PC', 'CP', 'PS', 'BC', 'EC', 'BVC', 'VIP', 'EVC']}
+
 SOURCE_ROOTS = {'거리표': KM_PATHS, '곡선표': CURVE_PATHS, '기울기표': GRADE_PATHS}
 
 pytestmark = [
@@ -78,6 +82,13 @@ def test_generate_with_assets(kind, alignment, inputs, tmp_path, fallback_font):
         text = (target / csv).read_text(encoding='utf-8')
         for texture in re.findall(r'LoadTexture,\s*([^,]+?)\s*,', text):
             assert texture in files, f'{csv} 가 참조하는 {texture} 없음'
+            # 템플릿 자리표시 텍스처가 생성 이미지 이름으로 치환되지 않고 남아 있으면 안 됨
+            assert texture not in TEMPLATE_PLACEHOLDERS, f'{csv} 에 템플릿 텍스처 {texture} 가 남아 있음'
+    # 결과 폴더에는 CSV/TXT와 CSV가 참조하는 텍스처만 있어야 함
+    referenced = set()
+    for csv in csvs:
+        referenced |= set(re.findall(r'LoadTexture,\s*([^,]+?)\s*,', (target / csv).read_text(encoding='utf-8')))
+    assert {f for f in files if not f.endswith(('.csv', '.txt'))} == referenced
     assert not (tmp_path / 'work').exists()
 
 

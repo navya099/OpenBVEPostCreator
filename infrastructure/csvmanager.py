@@ -9,26 +9,34 @@ class CSVManager:
         source_directory: str,
         work_directory: str,
         replacements: dict,
+        append_files: tuple[str, ...] = (),
     ):
-        """CSV의 문자열 편집
-        Argumnets:
-            open_filename: 원본 파일명
-            output_filename: 사본 파일명
+        """원본 CSV(와 덧붙일 CSV들)를 합쳐 문자열을 교체한 사본을 작업 폴더에 저장
+
+        Arguments:
+            open_filename: 원본 파일명 (확장자 제외)
+            output_filename: 사본 파일명 (확장자 제외)
             source_directory: 소스폴더
             work_directory: 작업 폴더
             replacements: 교체할 문자열 딕셔너리
+            append_files: 원본 뒤에 이어 붙일 CSV 파일 경로들 (교체는 붙인 내용에도 적용됨)
+        Returns:
+            사본 파일 경로
         """
         open_file = os.path.join(source_directory, f'{open_filename}.csv')
         output_file = os.path.join(work_directory, f'{output_filename}.csv')
 
-        new_lines = []
+        lines = CSVManager._read_lines(open_file)
+        for add_file in append_files:
+            if lines and not lines[-1].endswith('\n'):
+                lines[-1] += '\n'
+            lines += CSVManager._read_lines(add_file)
 
-        with open(open_file, 'r', encoding='utf-8') as f:
-            for line in f:
-                for old, new in replacements.items():
-                    if old in line:
-                        line = line.replace(old,new)
-                new_lines.append(line)
+        new_lines = []
+        for line in lines:
+            for old, new in replacements.items():
+                line = line.replace(old, new)
+            new_lines.append(line)
 
         with open(output_file, 'w', encoding='utf-8') as f:
             f.writelines(new_lines)
@@ -36,22 +44,16 @@ class CSVManager:
         return output_file
 
     @staticmethod
-    def insert_other_text(origin_filename: str, add_filename: str):
-        """기존 파일의 최하단에 source_file의 모든 내용을 붙여넣기
-        Argumnets:
-            origin_filename: 원본 파일명
-            source_directory: 소스폴더
-            add_filename: 추가할 파일
-            replacements: 교체할 문자열 딕셔너리
+    def _read_lines(path):
+        with open(path, 'r', encoding='utf-8') as f:
+            return f.readlines()
 
-        """
-
-        # 추가할 내용 읽기
-        with open(add_filename, 'r', encoding='utf-8') as f:
-            add_lines = f.readlines()
-        try:
-            with open(origin_filename, 'a', encoding='utf-8') as f:
-                f.writelines(add_lines)
-            print(f"✅ {origin_filename} 파일에 내용 추가 완료")
-        except FileNotFoundError:
-            print("❌ 파일을 찾을 수 없습니다.")
+    @staticmethod
+    def referenced_textures(csv_path: str) -> set[str]:
+        """BVE 오브젝트 CSV의 LoadTexture 구문이 참조하는 텍스처 파일명 (주간/야간 모두)"""
+        textures = set()
+        for line in CSVManager._read_lines(csv_path):
+            parts = [p.strip() for p in line.split(';')[0].split(',')]
+            if parts and parts[0].lower() == 'loadtexture':
+                textures.update(p for p in parts[1:3] if p)
+        return textures

@@ -68,10 +68,12 @@ class BaseObjectGenerator:
         self.log(f"대상 디렉토리: {self.state.target_directory}")
 
     def copy_results(self, output_manager):
-        """결과물을 대상 폴더로 복사 (대상 폴더의 기존 파일은 유지, 같은 이름만 덮어씀)"""
+        """결과물(CSV·TXT와 CSV가 참조하는 텍스처)을 대상 폴더로 복사 (기존 파일은 유지, 같은 이름만 덮어씀)"""
         self.log("파일 복사 중...")
-        copied, overwritten = output_manager.copy_result_files()
-        self.log(f"파일 {copied}개 복사 완료 (기존 파일 덮어씀: {overwritten}개)")
+        result = output_manager.copy_result_files()
+        self.log(f"파일 {result.copied}개 복사 완료 (기존 파일 덮어씀: {result.overwritten}개)")
+        if result.missing:
+            self.log(f"⚠️ CSV가 참조하지만 없는 텍스처 {len(result.missing)}개: {', '.join(result.missing)}")
 
     def load_structures(self):
         processor = StructureProcessor(self.state.structure_excel_path)

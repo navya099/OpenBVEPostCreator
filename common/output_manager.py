@@ -1,7 +1,23 @@
 import os
+from dataclasses import dataclass, field
 
 from common.bve_syntax import freeobj_line, rotation_for, validate_track_mode
+from infrastructure.csvmanager import CSVManager
 from infrastructure.filemanager import FileSystemService
+
+
+@dataclass
+class CopyResult:
+    """결과 복사 결과
+
+    Attributes:
+        copied: 복사한 파일 수
+        overwritten: 그중 대상 폴더의 기존 파일을 덮어쓴 수
+        missing: CSV가 참조하지만 작업 폴더에 없는 텍스처 (BVE에서 텍스처 누락으로 보임)
+    """
+    copied: int
+    overwritten: int
+    missing: list[str] = field(default_factory=list)
 
 
 class BaseOutputManager:
@@ -15,21 +31,28 @@ class BaseOutputManager:
         self.track_direction = direction
         self.track_index = index
 
-    def copy_result_files(self, include_ext=None, exclude_ext=None):
+    RESULT_EXTENSIONS = ('.csv', '.txt')  # 오브젝트 CSV, BVE 구문 텍스트
+
+    def copy_result_files(self) -> 'CopyResult':
         """작업 폴더의 결과물을 대상 폴더로 복사한 뒤 작업 폴더를 정리한다.
 
+        복사 대상은 오브젝트 CSV·구문 텍스트와, 그 CSV들이 LoadTexture로 실제 참조하는 텍스처뿐이다.
+        (중간 작업 파일, 쓰이지 않는 템플릿 이미지는 복사하지 않는다)
         대상 폴더의 기존 파일은 지우지 않고, 같은 이름의 파일만 덮어쓴다.
-
-        :return: (복사한 파일 수, 그중 덮어쓴 파일 수)
         """
         self._check_target_directory()
-        result = FileSystemService.copy_files(
-            self.work_directory, self.target_directory,
-            include_ext or ['.csv', '.png', '.txt', '.jpg'],
-            exclude_ext or ['.dxf', '.ai']
-        )
+        results = sorted(f for f in os.listdir(self.work_directory)
+                         if f.lower().endswith(self.RESULT_EXTENSIONS)
+                         and os.path.isfile(os.path.join(self.work_directory, f)))
+        textures = set()
+        for f in results:
+            if f.lower().endswith('.csv'):
+                textures |= CSVManager.referenced_textures(os.path.join(self.work_directory, f))
+
+        copied, overwritten, missing = FileSystemService.copy_named_files(
+            self.work_directory, self.target_directory, results + sorted(textures))
         FileSystemService.remove_directory(self.work_directory)
-        return result
+        return CopyResult(copied, overwritten, missing)
 
     def _check_target_directory(self):
         """대상 폴더가 작업 폴더와 같거나 그 안에 있으면, 작업 폴더 정리 시 결과물이 함께 지워지므로 거부"""

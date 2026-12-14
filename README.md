@@ -27,7 +27,8 @@ tests/                  pytest
 
 - 소스 에셋: 저장소의 `assets/<km_post|curve|pitch>/<노선종류>/` 를 사용한다.
 - 작업 폴더: OS 임시 폴더의 `bvepostcreator/<종류>/` (실행 시 비우고, 결과 복사 후 삭제).
-- 결과물은 사용자가 고른 대상 폴더로 복사되며, 대상 폴더의 기존 파일은 지우지 않고 같은 이름만 덮어쓴다.
+- 결과물은 사용자가 고른 대상 폴더로 복사된다. 복사 대상은 오브젝트 CSV·구문 TXT와 그 CSV가 `LoadTexture`로 참조하는 텍스처뿐이며(중간 작업 파일·미사용 템플릿 제외),
+  대상 폴더의 기존 파일은 지우지 않고 같은 이름만 덮어쓴다. 참조하는데 없는 텍스처가 있으면 로그에 경고한다.
 
 새 제표 종류를 추가하려면 `BaseObjectGenerator`를 상속해 `NAME`, `PATHS`, `build()`, `output_files()`만 구현하고
 `GeneratorFactory.GENERATORS` 와 `config.POST_TYPES` 에 등록한다.
