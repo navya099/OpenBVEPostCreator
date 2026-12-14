@@ -40,6 +40,20 @@ def _posts(path):
     return rows
 
 
+# 샘플(이전 판별 로직)과 의도적으로 다른 점: 계단 1개(25m)짜리 짧은 종곡선(6600~6625, R=25000)을
+# 이전 로직은 종곡선 없는 VIP로 봤다. 지금은 BVC/EVC 를 더 세운다. 이 두 표지만 빼고 나머지는 샘플과 같아야 한다.
+EXTRA_IN_MINE = {'기울기표': {6600.0, 6625.0}}
+
+
+def _drop(posts, kinds, stations):
+    """해당 측점의 제표를 빼고 인덱스를 앞으로 당긴다"""
+    removed = sorted({i for sta, _, i in posts if sta in stations})
+    shift = lambda i: i - sum(r < i for r in removed)
+    posts = [(sta, t, shift(i)) for sta, t, i in posts if sta not in stations]
+    kinds = {shift(i): k for i, k in kinds.items() if i not in removed}
+    return posts, kinds
+
+
 def _kinds(path):
     """인덱스 → 제표 종류 (SP, PC, BVC, 45000 …). IP 번호는 샘플이 구간별로 다시 매겨서 비교에서 뺀다."""
     out = {}
@@ -79,9 +93,13 @@ def test_matches_honam_hsr_sample(kind, prefix, start, end, first_index, structu
     mine = _posts(target / f'{short}_post.txt')
     sample = _posts(FIX / f'{prefix}{short}_post.txt')
     assert sample
+    mk, sk = _kinds(target / f'{short}_index.txt'), _kinds(FIX / f'{prefix}{short}_index.txt')
+    extra = EXTRA_IN_MINE.get(kind, set())
+    if extra:
+        assert {mk[i] for sta, _, i in mine if sta in extra} == {'BVC', 'EVC'}
+        mine, mk = _drop(mine, mk, extra)
     # 위치·선로·인덱스가 순서까지 같아야 한다
     assert mine == sample
     # 같은 인덱스가 같은 종류의 제표(SP/PC/…, BVC/VIP/EVC, 거리표 글자)를 가리켜야 한다
-    mk, sk = _kinds(target / f'{short}_index.txt'), _kinds(FIX / f'{prefix}{short}_index.txt')
     assert collections.Counter(mk[i] for _, _, i in mine) == collections.Counter(sk[i] for _, _, i in sample)
     assert mk == sk

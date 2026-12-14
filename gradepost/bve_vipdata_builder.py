@@ -37,45 +37,57 @@ class BVEVIPDATABuilder(VIPDATABuilder):
             - slope는 m/m 단위를 사용해야 하며, ‰ 단위일 경우 외부에서 변환이 필요합니다.
         """
         vipdatas: list[VIPdata] = []
-        i = 1
-        incoming = None  # 직전 구간의 마지막 기울기 = 이 구간에 들어오는 기울기
+        incoming = None  # 직전 기울기 = 다음 변화점에 들어오는 기울기
         for section in data:
             if not section:
                 continue
-            # BVC, EVC 추출
-            # BVE pitch는 종곡선을 계단식 기울기로 나눠 적으므로 구간 첫 값은 이미 종곡선 안의 기울기다.
-            # 진입 기울기는 직전 구간의 마지막 기울기(첫 구간이면 첫 값), 진출 기울기는 구간 마지막 값이다.
-            bvc_staion, first_pitch = section[0]
-            evc_staion, next_pitch = section[-1]
-            prev_pitch = first_pitch if incoming is None else incoming
-            incoming = next_pitch
-            vip_staion = (evc_staion + bvc_staion) / 2
-
-            # 종곡선 제원 계산
-            vertical_length = evc_staion - bvc_staion  # 종곡선 길이
-            # 종곡선 반경
-            vertical_radius = calculate_vertical_curve_radius(vertical_length, prev_pitch, next_pitch)
-            # 오목형 볼록형 판단
-            seg = get_vertical_curve_type(prev_pitch, next_pitch)
-
-            # 종곡선 여부 판단
-            if len(section) < 3:
-                isvcurve = False
-            else:
-                isvcurve = True
-            vipdatas.append(VIPdata(
-                VIPNO=i,
-                isvcurve=isvcurve,
-                seg=seg,
-                vradius=vertical_radius,
-                vlength=vertical_length,
-                next_slope=next_pitch,
-                prev_slope=prev_pitch,
-                BVC_STA=bvc_staion,
-                VIP_STA=vip_staion,
-                EVC_STA=evc_staion
-            )
-            )
-            i += 1
-
+            for part in self.split_section(section, incoming):
+                vipdatas.append(self._vipdata(len(vipdatas) + 1, part, incoming))
+                incoming = part[-1][1]
         return vipdatas
+
+    @staticmethod
+    def split_section(section, incoming):
+        """한 구간(75m 안에 이어진 기울기 변화점들)을 종곡선/기울기 변화점 단위로 나눈다.
+
+        BVE pitch는 종곡선을 계단식 기울기로 적는다. 종곡선이라면 마지막(진출 기울기) 전의 값들이 모두
+        진입 기울기와 진출 기울기 **사이**에 있어야 한다 (변화점 2개, 즉 계단 1개짜리 짧은 종곡선 포함).
+        첫 값이 그 범위를 벗어나면 그 점은 종곡선 없이 기울기만 바뀌는 변화점으로 떼어 내고 나머지를 다시 본다.
+        """
+        section = list(section)
+        if incoming is None:  # 파일 첫 변화점: 진입 기울기를 모르므로 단독 변화점
+            incoming = section[0][1]
+            parts, section = [section[:1]], section[1:]
+        else:
+            parts = []
+        while len(section) >= 2:
+            outgoing = section[-1][1]
+            lo, hi = sorted((incoming, outgoing))
+            if all(lo < pitch < hi for _, pitch in section[:-1]):
+                break
+            parts.append(section[:1])
+            incoming, section = section[0][1], section[1:]
+        if section:
+            parts.append(section)
+        return parts
+
+    @staticmethod
+    def _vipdata(no, part, incoming) -> VIPdata:
+        """part: 단독 변화점([점]) 또는 종곡선(계단 첫 점 = BVC, 마지막 점 = EVC)"""
+        bvc_staion, first_pitch = part[0]
+        evc_staion, next_pitch = part[-1]
+        prev_pitch = first_pitch if incoming is None else incoming
+        isvcurve = len(part) >= 2
+        vertical_length = evc_staion - bvc_staion
+        return VIPdata(
+            VIPNO=no,
+            isvcurve=isvcurve,
+            seg=get_vertical_curve_type(prev_pitch, next_pitch),
+            vradius=calculate_vertical_curve_radius(vertical_length, prev_pitch, next_pitch),
+            vlength=vertical_length,
+            next_slope=next_pitch,
+            prev_slope=prev_pitch,
+            BVC_STA=bvc_staion,
+            VIP_STA=(evc_staion + bvc_staion) / 2,
+            EVC_STA=evc_staion,
+        )

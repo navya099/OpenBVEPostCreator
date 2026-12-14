@@ -167,3 +167,4 @@ def test_bve_vip_incoming_slope_from_previous_section():
     assert [(v.prev_slope, v.next_slope) for v in vips] == [(0.0, 0.0), (0.0, 0.015), (0.015, -0.003)]
     assert vips[1].vradius == pytest.approx(25000)
     assert vips[2].seg == '볼록형'
+

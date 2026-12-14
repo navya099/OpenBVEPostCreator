@@ -49,12 +49,13 @@ def test_grade_preprocess_and_build():
     sections = VIPPreprocessor.create_sections(lines)
     assert sections == [[(0.0, 0.002), (20.0, -0.004)], [(200.0, -0.003), (210.0, -0.001), (220.0, 0.001)]]
     vips = BVEVIPDATABuilder().build(sections)
-    assert [v.isvcurve for v in vips] == [False, True]
-    v = vips[1]
+    # 0: 시작, 20: 종곡선 없이 기울기만 바뀜, 200~220: 종곡선
+    assert [(v.isvcurve, v.VIP_STA) for v in vips] == [(False, 0), (False, 20), (True, 210)]
+    v = vips[2]
     assert (v.BVC_STA, v.VIP_STA, v.EVC_STA, v.seg) == (200, 210, 220, '오목형')
-    assert (v.prev_slope, v.next_slope) == (-0.004, 0.001)  # 진입 = 직전 구간 마지막 기울기
+    assert (v.prev_slope, v.next_slope) == (-0.004, 0.001)  # 진입 = 직전 변화점의 기울기
     assert v.vradius == pytest.approx(20 / 0.005)
-    assert get_vcurve_lines(vips[0]) == [['VIP', 10.0]]
+    assert get_vcurve_lines(vips[1]) == [['VIP', 20.0]]
     assert format_grade(-0.0125) == '-12.5' and format_grade(0.003) == '3'
 
 
@@ -174,3 +175,21 @@ def test_station_plate_cant_text(alignment, curvetype, cant, expected):
         assert 'C' not in words
     else:
         assert expected in words and 'C' in words
+
+
+@pytest.mark.parametrize('incoming, section, expected', [
+    # 계단 1개짜리 짧은 종곡선 (호남고속 6600): 2점도 종곡선
+    (-0.003, [(6600, -0.00325), (6625, -0.004)], [[(6600, -0.00325), (6625, -0.004)]]),
+    # 종곡선 없이 기울기만 바뀜
+    (0.0, [(850, 0.01)], [[(850, 0.01)]]),
+    # 급변 후 종곡선 (호남고속 180325): 첫 값이 진입~진출 범위 밖 → 단독 변화점으로 떼어 냄
+    (-0.0105, [(180325, -0.014), (180350, -0.013), (180375, -0.012), (180400, -0.011)],
+     [[(180325, -0.014)], [(180350, -0.013), (180375, -0.012), (180400, -0.011)]]),
+    # 75m 안에 급변이 두 번 (종곡선 아님)
+    (0.005, [(1000, -0.004), (1050, 0.003)], [[(1000, -0.004)], [(1050, 0.003)]]),
+    # 파일 첫 변화점
+    (None, [(0, 0.002), (20, -0.004)], [[(0, 0.002)], [(20, -0.004)]]),
+])
+def test_split_vertical_curve_sections(incoming, section, expected):
+    from gradepost.bve_vipdata_builder import BVEVIPDATABuilder
+    assert BVEVIPDATABuilder.split_section(section, incoming) == expected
