@@ -1,0 +1,8 @@
+ezdxf
+pymupdf
+pandas
+openpyxl
+pillow
+matplotlib
+numpy
+pytest

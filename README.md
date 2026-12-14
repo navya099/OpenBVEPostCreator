@@ -54,9 +54,20 @@ tests/                  pytest
 ## 테스트
 
 ```
-pip install ezdxf pymupdf pandas openpyxl pillow matplotlib numpy pytest
+pip install -r requirements.txt
 python -m pytest tests
 ```
 
-`tests/test_e2e_assets.py` 는 `assets/` 로 노선 4종 × 제표 3종을 실제로 생성해 본다.
-Windows 폰트가 없는 환경에서는 설치된 한글 폰트로 대신 그린다.
+- `tests/test_e2e_assets.py` 는 `assets/` 로 노선 4종 × 제표 3종을 실제로 생성해 본다.
+  Windows 폰트가 없는 환경에서는 설치된 한글 폰트로 대신 그린다.
+- `tests/test_brokenchain.py`, `tests/test_honam_sample.py` 는 myopenbveroutes 샘플 노선(서해선, 용산목포KTX)의
+  제표 파일과 생성 결과를 비교한다.
+- `tests/test_gui_smoke.py` 는 실제 Tk 창을 띄워 위젯 구성과 '작업 시작' → 생성 완료 흐름을 확인한다.
+  tkinter가 없거나 디스플레이가 없으면 건너뛴다. 리눅스 서버/CI에서는 Xvfb로 실행한다.
+
+```
+# Ubuntu: Xft(한글 폰트)를 지원하는 시스템 Tk 사용
+sudo apt-get install python3-tk python3-venv xvfb fonts-wqy-zenhei
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+xvfb-run -a .venv/bin/python -m pytest tests
+```
