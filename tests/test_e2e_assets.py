@@ -1,0 +1,81 @@
+"""저장소 assets/ 를 사용한 전체 실행 테스트 (노선 4종 × 제표 3종)
+
+생성이 끝까지 완료되는지, 생성된 CSV가 참조하는 텍스처가 모두 대상 폴더에 있는지 확인한다.
+"""
+import os
+import re
+
+import pandas as pd
+import pytest
+from PIL import ImageFont
+
+from common.generator_factory import GeneratorFactory
+from config import ALIGNMENT_TYPES, CURVE_PATHS, GRADE_PATHS, KM_PATHS, GeneratorPaths
+from controller.state import AppState
+
+# Windows 전용 폰트(c:/windows/fonts/...)가 없는 환경에서 대신 쓸 한글 폰트
+_FALLBACK_FONTS = [
+    '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc',
+    '/usr/share/fonts/truetype/nanum/NanumGothic.ttf',
+    'c:/windows/fonts/malgun.ttf',
+]
+FALLBACK_FONT = next((f for f in _FALLBACK_FONTS if os.path.exists(f)), None)
+
+SOURCE_ROOTS = {'거리표': KM_PATHS, '곡선표': CURVE_PATHS, '기울기표': GRADE_PATHS}
+
+pytestmark = [
+    pytest.mark.skipif(FALLBACK_FONT is None, reason='한글 폰트 없음'),
+    pytest.mark.skipif(not os.path.isdir(KM_PATHS.source_root), reason='assets 없음'),
+]
+
+
+@pytest.fixture
+def fallback_font(monkeypatch):
+    original = ImageFont.truetype
+
+    def truetype(font, size=10, *args, **kwargs):
+        try:
+            return original(font, size, *args, **kwargs)
+        except OSError:
+            return original(FALLBACK_FONT, size)
+
+    monkeypatch.setattr(ImageFont, 'truetype', truetype)
+
+
+@pytest.fixture(scope='module')
+def inputs(tmp_path_factory):
+    d = tmp_path_factory.mktemp('inputs')
+    excel = d / 'structure.xlsx'
+    with pd.ExcelWriter(excel) as w:
+        pd.DataFrame([['A교', 1100, 1300, 200]]).to_excel(w, sheet_name='교량', header=False, index=False)
+        pd.DataFrame([['B터널', 1500, 2100, 600]]).to_excel(w, sheet_name='터널', header=False, index=False)
+    curve = d / 'curve.txt'
+    curve.write_text('0,0,0\n1000,-900,60\n1100,-600,80\n1300,-900,60\n1400,0,0\n1600,700,50\n1900,0,0\n')
+    pitch = d / 'pitch.txt'
+    pitch.write_text('0,0.002\n10,0.002\n1000,0.002\n1010,-0.001\n1020,-0.004\n1700,-0.004\n1710,0.003\n')
+    return {'excel': str(excel), '곡선표': str(curve), '기울기표': str(pitch), '거리표': ''}
+
+
+@pytest.mark.parametrize('alignment', ALIGNMENT_TYPES)
+@pytest.mark.parametrize('kind', ['거리표', '곡선표', '기울기표'])
+def test_generate_with_assets(kind, alignment, inputs, tmp_path, fallback_font):
+    target = tmp_path / 'BVE' / 'Object' / 'post'
+    state = AppState(start_station=900, end_station=2200, alignment_type=alignment, posttype=kind,
+                     structure_excel_path=inputs['excel'], target_directory=str(target), start_index=100,
+                     info_path=inputs[kind],
+                     offset={'토공': (3.3, 0), '교량': (3.0, 0), '터널': (4.5, 0)},
+                     track_mode='single', track_direction={'main': -1, 'sub': None},
+                     track_index={'main': 0, 'sub': None})
+    paths = GeneratorPaths(SOURCE_ROOTS[kind].source_root, str(tmp_path / 'work'))
+    logs = []
+    GeneratorFactory.GENERATORS[kind](state, logs.append, paths).generate()
+
+    assert logs[-1] == '모든 작업이 완료됐습니다.', logs
+    files = set(os.listdir(target))
+    csvs = [f for f in files if f.endswith('.csv')]
+    assert csvs
+    for csv in csvs:
+        text = (target / csv).read_text(encoding='utf-8')
+        for texture in re.findall(r'LoadTexture,\s*([^,]+?)\s*,', text):
+            assert texture in files, f'{csv} 가 참조하는 {texture} 없음'
+    assert not (tmp_path / 'work').exists()

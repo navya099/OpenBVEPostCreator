@@ -74,3 +74,9 @@ def test_reset_directory_clears_work_dir(tmp_path):
     (work / 'stale.png').write_bytes(b'x')
     FileSystemService.reset_directory(str(work))
     assert work.exists() and not any(work.iterdir())
+
+
+def test_find_file_is_case_insensitive(tmp_path):
+    (tmp_path / 'SP.ai').write_bytes(b'x')
+    assert FileSystemService.find_file(str(tmp_path), 'SP.AI') == str(tmp_path / 'SP.ai')
+    assert FileSystemService.find_file(str(tmp_path), 'none.AI') == str(tmp_path / 'none.AI')

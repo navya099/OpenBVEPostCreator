@@ -8,7 +8,8 @@ BVE 선로제표(거리표·곡선표·기울기표) 오브젝트/구문 생성�
 
 ```
 main.py                 진입점 (Tk GUI)
-config.py               작업 경로·옵션 목록 (c:/temp/... 경로는 여기서만 관리)
+config.py               소스·작업 경로, 옵션 목록
+assets/                 제표별 소스 에셋 (km_post|curve|pitch/<노선종류>/ 의 DXF·AI·CSV·텍스처)
 controller/             AppController, AppState, 사전설정(PreRunSetup), MainRunner
 common/
   base_generator.py     제너레이터 공통 템플릿: 디렉토리 준비 → 측점 계산 → 구조물 로드 → build → output_files
@@ -22,6 +23,12 @@ gui/                    Tk 위젯 및 대화상자
 tests/                  pytest
 ```
 
+## 경로
+
+- 소스 에셋: 저장소의 `assets/<km_post|curve|pitch>/<노선종류>/` 를 사용한다.
+- 작업 폴더: OS 임시 폴더의 `bvepostcreator/<종류>/` (실행 시 비우고, 결과 복사 후 삭제).
+- 결과물은 사용자가 고른 대상 폴더로 복사되며, 대상 폴더의 기존 파일은 지우지 않고 같은 이름만 덮어쓴다.
+
 새 제표 종류를 추가하려면 `BaseObjectGenerator`를 상속해 `NAME`, `PATHS`, `build()`, `output_files()`만 구현하고
 `GeneratorFactory.GENERATORS` 와 `config.POST_TYPES` 에 등록한다.
 
@@ -31,3 +38,6 @@ tests/                  pytest
 pip install ezdxf pymupdf pandas openpyxl pillow matplotlib numpy pytest
 python -m pytest tests
 ```
+
+`tests/test_e2e_assets.py` 는 `assets/` 로 노선 4종 × 제표 3종을 실제로 생성해 본다.
+Windows 폰트가 없는 환경에서는 설치된 한글 폰트로 대신 그린다.

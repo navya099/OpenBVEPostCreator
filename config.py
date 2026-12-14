@@ -3,6 +3,8 @@
 하드코딩되어 각 제너레이터에 흩어져 있던 작업 경로를 한 곳에 모은다.
 경로를 바꾸려면 이 파일만 수정하면 된다.
 """
+import os
+import tempfile
 from dataclasses import dataclass
 
 
@@ -18,9 +20,19 @@ class GeneratorPaths:
     work_directory: str
 
 
-KM_PATHS = GeneratorPaths('c:/temp/km_post/소스/', 'c:/temp/km_post/result/')
-CURVE_PATHS = GeneratorPaths('c:/temp/curve/소스/', 'c:/temp/curve/result/')
-GRADE_PATHS = GeneratorPaths('c:/temp/pitch/소스/', 'c:/temp/pitch/result/')
+# 소스 에셋: 저장소의 assets/<종류>/<노선종류>/
+ASSETS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'assets')
+# 작업 폴더: OS 임시 폴더 아래 (실행할 때마다 비워지고, 결과 복사 후 삭제됨)
+WORK_ROOT = os.path.join(tempfile.gettempdir(), 'bvepostcreator')
+
+
+def _paths(kind: str) -> GeneratorPaths:
+    return GeneratorPaths(os.path.join(ASSETS_DIR, kind), os.path.join(WORK_ROOT, kind))
+
+
+KM_PATHS = _paths('km_post')
+CURVE_PATHS = _paths('curve')
+GRADE_PATHS = _paths('pitch')
 
 # 선택 가능한 옵션
 ALIGNMENT_TYPES = ['도시철도', '일반철도', '준고속철도', '고속철도']

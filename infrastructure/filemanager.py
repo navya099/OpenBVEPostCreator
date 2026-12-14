@@ -15,6 +15,22 @@ class FileSystemService:
                 logger(f"디렉토리 존재: {path}")
 
     @staticmethod
+    def find_file(directory, filename):
+        """폴더에서 파일을 대소문자 구분 없이 찾아 실제 경로를 반환 (Windows와 동일하게 동작하도록)
+
+        정확히 일치하는 파일이 있으면 그것을, 없으면 대소문자만 다른 파일을 반환하고,
+        그래도 없으면 원래 경로를 그대로 반환한다(호출 측에서 '파일 없음' 오류가 나도록).
+        """
+        exact = os.path.join(directory, filename)
+        if os.path.exists(exact) or not os.path.isdir(directory):
+            return exact
+        lower = filename.lower()
+        for name in os.listdir(directory):
+            if name.lower() == lower:
+                return os.path.join(directory, name)
+        return exact
+
+    @staticmethod
     def join_string_and_path(path, string):
         return os.path.join(path, string + '/')
 

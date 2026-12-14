@@ -75,7 +75,11 @@ class ProfileProcessor:
                     output_filename=img_f_name,
                     source_directory=self.source_directory,
                     work_directory=self.work_directory,
-                    replacements={f'LoadTexture, {key}.png,':f'LoadTexture, {img_f_name}.png,'}
+                    replacements={
+                        f'LoadTexture, {key}.png,': f'LoadTexture, {img_f_name}.png,',
+                        # 일반/준고속/도시철도 VIP 오브젝트의 기울기표 텍스처 (process_vertical에서 생성)
+                        f'LoadTexture, {key}_기울기표.png,': f'LoadTexture, {img_f_name}_기울기표.png,',
+                    }
                     )
 
                 objects.append(
@@ -115,9 +119,7 @@ class ProfileProcessor:
         current_grade = vip.next_slope
         img_text2 = format_grade(current_grade)  # 기울기표 구배문자
         img_text3 = f'{int(current_distance)}'  # 기울기표 거리문자
-        img_bg_color2 = (255, 255, 255)  # 기울기표 문자
         img_f_name2 = f'VIP{vip.VIPNO}_{pitchtype}_기울기표'  # 기울기표 파일명
-        openfile_name2 = f'기울기표_{structure}용'
 
         final_output_image = os.path.join(self.work_directory, img_f_name2 + '.png')
 

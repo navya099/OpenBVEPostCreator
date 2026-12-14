@@ -1,6 +1,6 @@
 import fitz
-import os
 
+from infrastructure.filemanager import FileSystemService
 from curvepost.train.post_data import TrainPostData
 from curvepost.train.text_layout_service import TextLayoutService
 
@@ -12,7 +12,7 @@ class TrainProcessor:
         self.work_directory = work_directory
 
     def process(self, post_data: TrainPostData):
-        ai_file = os.path.join(self.source_directory, post_data.curvetype + '.AI')
+        ai_file = FileSystemService.find_file(self.source_directory, post_data.curvetype + '.AI')
         doc = fitz.open(ai_file)
 
         x_pt, y_pt = TextLayoutService.calculate_position(post_data.station, post_data.curvetype)
