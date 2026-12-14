@@ -1,6 +1,8 @@
-"""표지판 배치 규칙 — 판을 어디에, 어느 쪽을 보게 붙일지 코드가 정한다
+"""표지판 배치 규칙 — 판의 기준점(판 중심)을 어디에, 어느 쪽을 보게 둘지 코드가 정한다
 
-표지판은 파일 템플릿 없이 사각 판(``parametric.plate_lines``)으로 만들고, 위치는 아래 규칙으로 정한다.
+표지판은 파일 템플릿 없이 판 중심이 원점인 사각 판(``parametric.plate_lines``)으로 만든다.
+규칙은 판마다 기준점(판 중심이 갈 템플릿 좌표)과 회전만 정하고, 부착은 판 중심을 그 기준점에 놓으면 끝이다.
+판의 위·아래 같은 부착점은 쓰지 않는다. 기둥은 기둥 그 자체이고, 규칙이 기둥 높이·지름을 읽어 기준점을 계산한다.
 판 크기·이미지는 assembly.json 의 ``"표지판"`` 설정에 둔다.
 
 좌표: x 는 선로 가로(설치점 x < 0 이면 선로 중심은 +x 쪽), y 위, z 열차 진행 방향.
@@ -17,9 +19,10 @@
                     ``두께`` 와 (기둥 지름 + 2×``기둥여유``) 중 큰 값 — 판이 기둥을 감싼다.
     교량 (기둥측면): 쌓는 방식은 같고, 판의 기둥 쪽 끝을 기둥 바깥 면(선로 반대쪽)에 맞춰
                     선로 쪽으로 내민다 (교량 난간 기둥에서 선로 쪽으로 걸친 표지).
-    터널 (벽):     설치점 = 벽면 위 표지면 아래 가운데. 표지면은 벽에 붙여 선로를 보게 하고,
+    터널 (벽):     설치점 = 벽에 붙은 표지면의 기준점(판 중심). 표지면은 뒷면이 벽에 닿고 선로를 본다.
                     나머지 판(반경판)은 표지면 위 ``벽_반경판_간격`` 에 벽과 직각으로 선로 쪽에 내민다.
-                    템플릿의 ``벽기울기``(도) 만큼 전체를 기울인다 (위가 선로에서 멀어지는 쪽이 +).
+                    템플릿의 ``벽기울기``(도) 만큼 표지면 중심을 축으로 전체를 기울인다
+                    (위가 선로에서 멀어지는 쪽이 +).
 """
 import math
 from dataclasses import dataclass
@@ -35,7 +38,7 @@ IDENTITY = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
 class Plate:
     name: str
     entry: dict      # parametric.generate 입력 ({"생성": "판", ...})
-    origin: tuple    # 판 기준점(아래 가운데)의 템플릿 좌표
+    origin: tuple    # 기준점: 판 중심이 갈 템플릿 좌표
     matrix: tuple    # 판 좌표 → 템플릿 좌표 회전 (3×3, 행 우선)
 
 
@@ -89,7 +92,10 @@ def plate_entry(spec: dict, thickness: float, side: str, image_side: str, back: 
 
 
 def layout(template_name: str, spec: dict, config: dict, pole=None) -> list[Plate]:
-    """템플릿의 표지판 판들을 규칙대로 놓는다. pole: (기둥 PlacedPart, 기둥 지름) 또는 None."""
+    """템플릿의 표지판 판들의 기준점·회전을 규칙대로 정한다.
+
+    pole: 기둥 (설치점 기준 기둥 아래 가운데 좌표, 높이, 지름) 또는 None.
+    """
     kind, _ = split_template_name(template_name)
     rule = PLATE_RULES.get(config.get('종류', '곡선표'))
     if rule is None:
@@ -105,20 +111,19 @@ def layout(template_name: str, spec: dict, config: dict, pole=None) -> list[Plat
 
 
 def _on_pole(plates, root, pole, config, mount):
-    placed_pole, diameter = pole
-    top = placed_pole.points['상단']
+    (px, py, pz), height, diameter = pole
     radius = diameter / 2
     thickness = max(config['두께'], diameter + 2 * config.get('기둥여유', 0.0))
     toward = toward_track(root)
     side = config['옆면']
     out = []
-    y = top[1]
+    y = py + height  # 기둥 꼭대기부터 아래로 쌓는다
     for name, image_side in plates:
         spec = plate_spec(config, name, mount)
-        y -= spec['높이']
-        x = top[0] if mount == '기둥중앙' else top[0] + toward * (spec['폭'] / 2 - radius)
-        out.append(Plate(name, plate_entry(spec, thickness, side, image_side), (x, y, top[2]), IDENTITY))
-        y -= config.get('간격', 0.0)
+        x = px if mount == '기둥중앙' else px + toward * (spec['폭'] / 2 - radius)
+        out.append(Plate(name, plate_entry(spec, thickness, side, image_side), (x, y - spec['높이'] / 2, pz),
+                         IDENTITY))
+        y -= spec['높이'] + config.get('간격', 0.0)
     return out
 
 
@@ -127,20 +132,18 @@ def _wall(plates, root, tilt_degrees, config, mount):
     tilt = rotation_z(math.radians(toward * tilt_degrees))
     thickness = config['벽두께']
     side = config['옆면']
-    out = []
     (flat_name, flat_side), flags = plates[-1], plates[:-1]
-    # 벽에 붙는 판: 앞면(-z)이 선로 쪽을 보게 y축으로 돌리고, 뒷면이 벽(로컬 x=0)에 닿게 둔다
-    spec = plate_spec(config, flat_name, mount)
+    # 벽에 붙는 판: 기준점 = 설치점. 앞면(-z)이 선로 쪽을 보게 y축으로 돌린다 (뒷면이 벽).
+    sign = plate_spec(config, flat_name, mount)
     face_track = rotation_y(math.radians(-90 * toward))
-    out.append(Plate(flat_name, plate_entry(spec, thickness, side, flat_side, back=side),
-                     _add(root, _apply(tilt, (toward * thickness / 2, 0.0, 0.0))), _mul(tilt, face_track)))
-    # 나머지 판: 벽과 직각, 벽에서 선로 쪽으로. 아래부터 쌓는다.
-    y = spec['높이'] + config['벽_반경판_간격']
+    out = [Plate(flat_name, plate_entry(sign, thickness, side, flat_side, back=side), root, _mul(tilt, face_track))]
+    # 나머지 판: 벽(표지면 중심에서 선로 반대쪽으로 두께/2)과 직각, 벽에서 선로 쪽으로. 아래부터 쌓는다.
+    wall_x = -toward * thickness / 2
+    y = sign['높이'] / 2 + config['벽_반경판_간격']
     for name, image_side in reversed(flags):
         spec = plate_spec(config, name, mount)
-        local = (toward * spec['폭'] / 2, y, 0.0)
-        out.append(Plate(name, plate_entry(spec, thickness, side, image_side),
-                         _add(root, _apply(tilt, local)), tilt))
+        local = (wall_x + toward * spec['폭'] / 2, y + spec['높이'] / 2, 0.0)
+        out.append(Plate(name, plate_entry(spec, thickness, side, image_side), _add(root, _apply(tilt, local)), tilt))
         y += spec['높이'] + config.get('간격', 0.0)
     return out
 

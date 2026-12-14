@@ -12,7 +12,7 @@
   파일로 쓰지 않고 높이·지름만 뽑아 파라메트릭 기둥(infrastructure/parametric.py)으로 바꾼다.
 - 표지판: 나머지 전부. 파일로 쓰지 않는다. 원래 메시에서 사각 판 부분(표지 이미지 면, R 이미지 면)만 골라
   판 크기(폭·높이)를 뽑아 "표지판" 설정에 넣고, 위치는 infrastructure/signrules.py 규칙이 정한다.
-  터널(벽 부착)은 표지 이미지 면에서 설치점(벽면 위 표지면 아래 가운데)과 벽기울기를 뽑는다.
+  터널(벽 부착)은 표지 이미지 면에서 설치점(벽에 붙은 표지면의 판 중심)과 벽기울기를 뽑는다.
   알루미늄 테두리·브래킷·뒷판 장식 등 사각 판이 아닌 부분은 버린다.
 
 검증: 기초는 원래와 블록 단위 1.5mm, 기둥은 외곽 5mm, 표지판 판은 원래 이미지 면 외곽과
@@ -289,20 +289,13 @@ def plate_size(blocks):
 def wall_mount(template, thickness):
     """터널 벽 부착: 표지 이미지 면 → (설치점, 벽기울기°)
 
-    설치점은 벽면 위 표지면 아래 가운데. 판 앞면 아래 가장자리가 원래 표지 이미지 면 아래 가장자리와 같게 한다.
+    설치점은 벽에 붙은 표지면의 기준점(판 중심). 판 앞면 중심이 원래 표지 이미지 면 중심과 같게 하고,
+    거기서 면 법선 반대(벽 쪽)로 두께/2 들어간 점이다.
     """
-    blocks = template.plate_blocks('표지면')
-    normal, pts = main_face(blocks)
-    toward = 1 if normal[0] > 0 else -1
+    normal, pts = main_face(template.plate_blocks('표지면'))
     tilt = round(math.degrees(math.atan2(normal[1], abs(normal[0]))), 1)
-    verts = [v for b in blocks for v in b.vertices]
-    y0 = min(v[1] for v in verts)
-    bottom = [v for v in verts if v[1] <= y0 + 0.001]
-    x0 = max(toward * v[0] for v in bottom) * toward
-    z0 = (min(v[2] for v in verts) + max(v[2] for v in verts)) / 2
-    beta = math.radians(toward * tilt)
-    front = (toward * thickness * math.cos(beta), toward * thickness * math.sin(beta))
-    return [round(x0 - front[0], 4), round(y0 - front[1], 4), round(z0, 4)], tilt
+    centre = [(min(p[k] for p in pts) + max(p[k] for p in pts)) / 2 for k in range(3)]
+    return [round(centre[k] - normal[k] * thickness / 2, 4) for k in range(3)], tilt
 
 
 def sign_config(templates):

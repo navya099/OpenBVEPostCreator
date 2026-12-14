@@ -1,6 +1,6 @@
 """코드로 만드는 파라메트릭 부품 (assembly.json 의 ``"생성"``)
 
-좌표는 부품 기준점(아래 가운데)이 원점, y 가 위, z 가 열차 진행 방향.
+y 가 위, z 가 열차 진행 방향. 기둥은 아래 가운데, 판은 판 중심이 원점.
 면 방향은 (v1-v0)×(v2-v0) 가 바깥을 향하게 한다 (기존 SketchUp 내보내기와 같은 감김 방향).
 
 기둥::
@@ -15,7 +15,8 @@
     {"생성": "판", "폭": 0.3, "높이": 0.2, "두께": 0.056, "앞면": "표지.png"}
     선택: "뒷면" (없으면 옆면 재질), "옆면" (기본 Aluminum.jpg)
 
-    직육면체. 앞면은 -z (다가오는 열차 쪽), 뒷면은 +z. 앞·뒷면에는 이미지 한 장을 판 전체에
+    판 중심 (0, 0, 0) 둘레의 직육면체 — 부착 기준점도 이 중심이다.
+    앞면은 -z (다가오는 열차 쪽), 뒷면은 +z. 앞·뒷면에는 이미지 한 장을 판 전체에
     붙인다 (그 면을 바라볼 때 왼쪽 위가 텍스처 (0, 0)). 재질마다 블록 하나.
 """
 import math
@@ -87,10 +88,11 @@ def _quad(corners, normal, uvs):
 
 def plate_lines(width: float, height: float, thickness: float, front: str, back: str | None = None,
                 side: str = PLATE_SIDE) -> list[str]:
-    """사각 표지판 메시 (기준점 = 아래 가운데, 두께 가운데)"""
+    """사각 표지판 메시 (판 중심이 원점)"""
     if width <= 0 or height <= 0 or thickness <= 0:
         raise ValueError(f'판 폭·높이·두께는 0보다 커야 합니다 (폭 {width}, 높이 {height}, 두께 {thickness})')
-    x, y, z = width / 2, height, thickness / 2
+    x, y, z = width / 2, height / 2, thickness / 2
+    b = -y  # 아래 가장자리
     image = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]  # 왼쪽 위, 오른쪽 위, 오른쪽 아래, 왼쪽 아래
 
     def tiled(du, dv):
@@ -98,13 +100,13 @@ def plate_lines(width: float, height: float, thickness: float, front: str, back:
                 (0.0, dv / PLATE_SIDE_TILE)]
 
     faces = [  # (재질, 꼭짓점 (보는 쪽에서 왼쪽 위부터 시계 방향), 법선, 텍스처 좌표)
-        (front, [(-x, y, -z), (x, y, -z), (x, 0, -z), (-x, 0, -z)], (0, 0, -1), image),
-        (back or side, [(x, y, z), (-x, y, z), (-x, 0, z), (x, 0, z)], (0, 0, 1),
+        (front, [(-x, y, -z), (x, y, -z), (x, b, -z), (-x, b, -z)], (0, 0, -1), image),
+        (back or side, [(x, y, z), (-x, y, z), (-x, b, z), (x, b, z)], (0, 0, 1),
          image if back else tiled(width, height)),
         (side, [(-x, y, z), (x, y, z), (x, y, -z), (-x, y, -z)], (0, 1, 0), tiled(width, thickness)),
-        (side, [(-x, 0, -z), (x, 0, -z), (x, 0, z), (-x, 0, z)], (0, -1, 0), tiled(width, thickness)),
-        (side, [(x, y, -z), (x, y, z), (x, 0, z), (x, 0, -z)], (1, 0, 0), tiled(thickness, height)),
-        (side, [(-x, y, z), (-x, y, -z), (-x, 0, -z), (-x, 0, z)], (-1, 0, 0), tiled(thickness, height)),
+        (side, [(-x, b, -z), (x, b, -z), (x, b, z), (-x, b, z)], (0, -1, 0), tiled(width, thickness)),
+        (side, [(x, y, -z), (x, y, z), (x, b, z), (x, b, -z)], (1, 0, 0), tiled(thickness, height)),
+        (side, [(-x, y, z), (-x, y, -z), (-x, b, -z), (-x, b, z)], (-1, 0, 0), tiled(thickness, height)),
     ]
     materials = list(dict.fromkeys(m for m, *_ in faces))
     lines = [f';판 폭 {width} 높이 {height} 두께 {thickness}\n']

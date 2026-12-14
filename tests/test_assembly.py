@@ -119,30 +119,37 @@ def test_sign_plates_by_rule(template):
     kind, structure = signrules.split_template_name(template)
     placed = _by_name(assembly.place(SEMI, template))
     expected = ['반경판', '표지면'] if kind in ('SP', 'PS', 'BC', 'EC') else ['표지면']
-    assert sorted(p.name for p in placed.values() if p.part == '생성:판') == sorted(expected)
+    plates = {n: p for n, p in placed.items() if p.part == '생성:판'}
+    assert sorted(plates) == sorted(expected)
+    for p in plates.values():
+        # 판의 부착점은 중심 하나, 판 중심 = 기준점
+        assert p.points == {'중심': p.origin}
+        box = _box(p.lines)
+        assert [(lo + hi) / 2 for lo, hi in box] == pytest.approx(list(p.origin), abs=1e-4)
     signs = assembly.load_sign_config(SEMI)
     sign = placed['표지면']
     w, h = signs['판']['표지면']['폭'], signs['판']['표지면']['높이']
     if structure == '터널':
-        # 벽에 붙어 선로(+x)를 본다
+        # 설치점 = 벽에 붙은 표지면 기준점, 선로(+x)를 본다
+        assert sign.origin == pytest.approx(tuple(_spec(template)['설치점']))
         assert all(n[0] > 0.9 for n in _image_normal(sign, assembly.SIGN_TEXTURE))
         if '반경판' in placed:
-            assert placed['반경판'].origin[1] > sign.points['상단'][1]   # 표지면 위
+            assert _box(placed['반경판'].lines)[1][0] > _box(sign.lines)[1][1]   # 표지면 위
         return
     pole = placed['기둥']
     top = pole.points['상단']
-    # 판 맨 위 = 기둥 꼭대기, 판끼리 겹치지 않고 아래로 쌓인다
-    first = placed[expected[0]]
-    assert first.points['상단'][1] == pytest.approx(top[1])
-    assert sign.points['상단'][1] == pytest.approx(first.origin[1] if first is not sign else top[1])
+    # 맨 위 판 위 가장자리 = 기둥 꼭대기, 판끼리 겹치지 않고 아래로 쌓인다
+    boxes = [_box(placed[n].lines) for n in expected]
+    assert boxes[0][1][1] == pytest.approx(top[1])
+    for upper, lower in zip(boxes, boxes[1:]):
+        assert lower[1][1] == pytest.approx(upper[1][0])
     box = _box(sign.lines)
     assert box[0][1] - box[0][0] == pytest.approx(w) and box[1][1] - box[1][0] == pytest.approx(h)
     assert box[2][0] < pole.origin[2] < box[2][1]                       # 판이 기둥을 감싼다
     radius = next(e['지름'] for e in _spec(template)['부품'] if e['이름'] == '기둥') / 2
-    for name in expected:
-        b = _box(placed[name].lines)
+    for name, b in zip(expected, boxes):
         if structure == '토공':
-            assert (b[0][0] + b[0][1]) / 2 == pytest.approx(top[0])     # 기둥 축 가운데
+            assert placed[name].origin[0] == pytest.approx(top[0])     # 기둥 축 가운데
         else:
             assert b[0][0] == pytest.approx(top[0] - radius)            # 기둥 뒷면에서 선로 쪽으로
             assert b[0][1] > top[0] + radius
@@ -158,14 +165,20 @@ def test_radius_image_faces_entering_train(kind, face, structure):
 
 
 def test_tunnel_wall_tilt():
+    """벽기울기는 표지면 중심(설치점)을 축으로 돈다: 위가 선로(+x)에서 멀어진다"""
     spec = _spec('BC_터널용')
-    tilted = _by_name(assembly.place(SEMI, 'BC_터널용', spec))['표지면']
+    tilted = _by_name(assembly.place(SEMI, 'BC_터널용', spec))
     spec['벽기울기'] = 0.0
-    upright = _by_name(assembly.place(SEMI, 'BC_터널용', spec))['표지면']
-    assert upright.points['상단'][0] == pytest.approx(upright.origin[0])
-    # 위가 선로(+x)에서 멀어지는 쪽으로 기운다
-    assert tilted.points['상단'][0] < tilted.origin[0]
-    assert tilted.origin == pytest.approx(upright.origin, abs=1e-3)   # 벽 위 설치점은 그대로
+    upright = _by_name(assembly.place(SEMI, 'BC_터널용', spec))
+    assert tilted['표지면'].origin == upright['표지면'].origin == tuple(spec['설치점'])
+
+    def top_x(part):
+        verts = _vertices(part.lines)
+        y_max = max(v[1] for v in verts)
+        return max(v[0] for v in verts if v[1] > y_max - 1e-3)
+    assert top_x(upright['표지면']) == pytest.approx(max(v[0] for v in _vertices(upright['표지면'].lines)))
+    assert top_x(tilted['표지면']) < top_x(upright['표지면'])
+    assert tilted['반경판'].origin[0] < upright['반경판'].origin[0]
 
 
 def test_pole_height_moves_sign():
@@ -183,7 +196,7 @@ def test_pole_height_moves_sign():
 
 
 def test_sign_size_change():
-    """표지판 설정의 판 크기만 바꾸면 판이 바뀌고, 아래 판은 그만큼 내려간다"""
+    """표지판 설정의 판 크기만 바꾸면 판이 바뀌고, 아래 판의 기준점은 그만큼 내려간다"""
     signs = copy.deepcopy(assembly.load_sign_config(SEMI))
     before = _by_name(assembly.place(SEMI, 'SP_토공용', signs=signs))
     signs['판']['반경판']['높이'] = 0.4
@@ -192,7 +205,7 @@ def test_sign_size_change():
     box = _box(after['표지면'].lines)
     assert box[0][1] - box[0][0] == pytest.approx(0.45)
     assert after['표지면'].origin[1] - before['표지면'].origin[1] == pytest.approx(-0.1)
-    assert after['반경판'].points['상단'][1] == pytest.approx(before['반경판'].points['상단'][1])
+    assert after['반경판'].origin[1] - before['반경판'].origin[1] == pytest.approx(-0.05)  # 위 가장자리는 기둥 꼭대기
 
 
 def test_sign_name_clash():
@@ -214,14 +227,14 @@ def test_parametric_plate():
     lines = parametric.plate_lines(0.5, 0.3, 0.05, 'R.png', 'curve.png')
     box = _box(lines)
     assert [round(hi - lo, 6) for lo, hi in box] == [0.5, 0.3, 0.05]
-    assert box[1][0] == 0 and box[0][0] == -0.25                       # 기준점 = 아래 가운데
+    assert [(lo + hi) / 2 for lo, hi in box] == pytest.approx([0, 0, 0])   # 판 중심 = 원점
     textures = re.findall(r'LoadTexture, ([^,]+),', ''.join(lines))
     assert textures == ['R.png', 'curve.png', parametric.PLATE_SIDE]
     # 앞면 이미지: 앞(-z)에서 볼 때 왼쪽 위가 (0, 0)
     verts = [l for l in lines if l.startswith('AddVertex')][:4]
     uvs = [l for l in lines if l.startswith('SetTextureCoordinates')][:4]
     first = [float(x) for x in verts[0].split(',')[1:4]]
-    assert first[0] < 0 and first[1] == 0.3 and uvs[0].split(',')[2:4] == [' 0.0', ' 0.0']
+    assert first[0] < 0 and first[1] == 0.15 and uvs[0].split(',')[2:4] == [' 0.0', ' 0.0']
     with pytest.raises(ValueError):
         parametric.plate_lines(0.5, 0.3, 0, 'R.png')
 
@@ -253,7 +266,7 @@ def test_parametric_faces_point_outward(lines):
             cur['v'].append([float(x) for x in l.split(',')[1:4]])
         elif l.startswith('AddFace'):
             cur['f'].append([int(x) for x in l.split(',')[1:] if x.strip()])
-    centre = (0.0, 0.75, 0.0)
+    centre = (0.0, 0.75 if '기둥' in lines[0] else 0.0, 0.0)   # 기둥은 아래 가운데, 판은 중심이 원점
     for b in blocks:
         for f in b['f']:
             p0, p1, p2 = (b['v'][i] for i in f[:3])

@@ -10,9 +10,10 @@
 부품 CSV는 BVE CSV 메시 블록(CreateMeshBuilder …)을 부품 기준점이 원점인 좌표로 담는다.
 기준점은 부품 외곽의 (x 가운데, y 맨 아래, z 가운데)다.
 
-부착점 (부품 형상에서 계산, 부품 좌표):
+부착점 (기초·기둥, 부품 형상에서 계산, 부품 좌표):
     하단 = (0, 0, 0)               기준점
     상단 = (0, 높이, 0)             높이 = 부품 y 최대
+표지판 판은 판 중심이 원점이고 부착점은 ``중심`` 하나 (규칙이 정한 기준점).
 
 assembly.json::
 
@@ -26,15 +27,17 @@ assembly.json::
             {"이름": "기초", "부품": "기초/베이스플레이트", "부착": "기둥.하단", "위치": [-0.002, 0.25, -0.001]}
           ]
         },
-        "SP_터널용": {"설치점": [-2.7845, 1.5, -0.028], "벽기울기": 5.7, "부품": []}
+        "SP_터널용": {"설치점": [-2.798, 1.599, -0.028], "벽기울기": 5.5, "부품": []}
       }
     }
 
 - ``부착``: ``설치점`` 또는 ``<앞에 나온 부품 이름>.<하단|상단>``. 부품 기준점 = 부착점 + ``위치``.
 - ``생성``: 부품 파일 대신 코드로 만드는 파라메트릭 부품 (``infrastructure/parametric.py``).
 - ``높이`` (선택, 부품 파일): 부품을 세로로 늘이거나 줄여 그 높이로 만든다.
-- 표지판 판(반경판·표지면 등)은 템플릿에 적지 않는다. 템플릿 이름(주요점·구조물)과 기둥으로
-  ``signrules.layout`` 이 정한다. 기둥 높이를 바꾸면 판이 기둥 꼭대기를 따라간다.
+- 표지판 판(반경판·표지면 등)은 템플릿에 적지 않는다. 판은 중심이 원점으로 만들어지고, 템플릿 이름(주요점·구조물)과
+  기둥 치수로 ``signrules.layout`` 이 기준점(판 중심 위치)·회전을 정한다. ``attach_plate`` 가 판 중심을 기준점에 놓는다.
+  판의 부착점은 ``중심`` 하나뿐이다. 기둥 높이를 바꾸면 기준점이 기둥 꼭대기를 따라간다.
+  터널은 ``설치점`` 이 벽에 붙은 표지면의 기준점(판 중심)이다.
 - 표지면 텍스처는 ``표지.png`` 로 두고, 조립할 때 템플릿의 주요점 이름(SP_토공용 → ``SP.png``)으로
   바꾼다. 그 뒤의 텍스처 치환(``SP.png`` → ``IP3_SP.png`` 등)은 일반 템플릿과 같다.
 """
@@ -128,16 +131,21 @@ def place(source_directory: str, template_name: str, spec: dict | None = None,
             lines=transform_lines(lines, origin, scale_y))
     if signs:
         pole_entry = next((e for e in spec['부품'] if e.get('생성') == '기둥'), None)
-        pole = (placed[pole_entry['이름']], pole_entry['지름']) if pole_entry else None
+        pole = None
+        if pole_entry:
+            pole = (placed[pole_entry['이름']].origin, pole_entry['높이'], pole_entry['지름'])
         for plate in signrules.layout(template_name, spec, signs, pole):
             _check_name(template_name, plate.name, placed)
-            lines = parametric.generate(plate.entry)
-            up = signrules.apply_matrix(plate.matrix, (0.0, plate.entry['높이'], 0.0))
-            placed[plate.name] = PlacedPart(
-                name=plate.name, part='생성:판', origin=plate.origin, scale_y=1.0,
-                points={'하단': plate.origin, '상단': tuple(o + u for o, u in zip(plate.origin, up))},
-                lines=transform_lines(lines, plate.origin, matrix=plate.matrix))
+            placed[plate.name] = attach_plate(plate)
     return list(placed.values())
+
+
+def attach_plate(plate: signrules.Plate) -> PlacedPart:
+    """부착기: 판(중심이 원점)을 회전해 판 중심을 기준점에 놓는다"""
+    lines = parametric.generate(plate.entry)
+    return PlacedPart(name=plate.name, part='생성:판', origin=plate.origin, scale_y=1.0,
+                      points={'중심': plate.origin},
+                      lines=transform_lines(lines, plate.origin, matrix=plate.matrix))
 
 
 def _check_name(template_name, name, placed):
