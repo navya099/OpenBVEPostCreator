@@ -102,8 +102,9 @@ def _image_normal(part, texture):
 
 
 def test_attachment_structure():
-    """기둥은 설치점, 기초는 기둥 하단. 표지판은 템플릿에 적지 않고 규칙으로 붙는다."""
+    """기둥은 원점, 기초는 기둥 하단. 템플릿에 선로까지 거리(설치점)는 없다 — 구조물별 offset 설정이 정한다."""
     for name, spec in assembly.load_assembly(SEMI).items():
+        assert "설치점" not in spec, name
         attach = {e['이름']: e['부착'] for e in spec['부품']}
         assert set(attach) <= {'기둥', '기초'}, name
         if '기둥' in attach:
@@ -130,8 +131,8 @@ def test_sign_plates_by_rule(template):
     sign = placed['표지면']
     w, h = signs['판']['표지면']['폭'], signs['판']['표지면']['높이']
     if structure == '터널':
-        # 설치점 = 벽에 붙은 표지면 기준점, 선로(+x)를 본다
-        assert sign.origin == pytest.approx(tuple(_spec(template)['설치점']))
+        # 원점 = 벽에 붙은 표지면 기준점, 선로(+x)를 본다
+        assert sign.origin == pytest.approx(assembly.ORIGIN)
         assert all(n[0] > 0.9 for n in _image_normal(sign, assembly.SIGN_TEXTURE))
         if '반경판' in placed:
             assert _box(placed['반경판'].lines)[1][0] > _box(sign.lines)[1][1]   # 표지면 위
@@ -165,13 +166,13 @@ def test_radius_image_faces_entering_train(kind, face, structure):
 
 
 def test_tunnel_wall_tilt():
-    """벽기울기는 표지면 중심(설치점)을 축으로 돈다: 위가 선로(+x)에서 멀어진다"""
+    """벽기울기는 표지면 중심(원점)을 축으로 돈다: 위가 선로(+x)에서 멀어진다"""
     spec = _spec('BC_터널용')
     del spec['표지판']                      # 자동 배치 규칙으로
     tilted = _by_name(assembly.place(SEMI, 'BC_터널용', spec))
     spec['벽기울기'] = 0.0
     upright = _by_name(assembly.place(SEMI, 'BC_터널용', spec))
-    assert tilted['표지면'].origin == upright['표지면'].origin == tuple(spec['설치점'])
+    assert tilted['표지면'].origin == upright['표지면'].origin == assembly.ORIGIN
 
     def top_x(part):
         verts = _vertices(part.lines)
@@ -270,7 +271,7 @@ def test_add_plates_freely():
     assert {'표지면', '표지면_뒤', '반경판_옆'} <= set(placed)
     side = _box(placed['반경판_옆'].lines)       # y 90: 폭이 z 로, 두께가 x 로
     assert side[2][1] - side[2][0] == pytest.approx(0.5) and side[0][1] - side[0][0] == pytest.approx(0.02)
-    assert placed['반경판_옆'].origin == pytest.approx(tuple(r + d for r, d in zip(spec['설치점'], [0.4, 1.0, 0.0])))
+    assert placed['반경판_옆'].origin == pytest.approx((0.4, 1.0, 0.0))
 
 
 def test_stored_layout_ignores_pole_change():
@@ -379,3 +380,14 @@ def test_generated_pole_diameter_changes_mesh():
     assert placed['기둥'].part == '생성:기둥'
     with pytest.raises(ValueError):
         parametric.generate({'생성': '없는부품'})
+
+
+@pytest.mark.parametrize('template', TEMPLATES)
+def test_template_origin_is_pole_bottom(template):
+    """템플릿 좌표는 기둥 아래 가운데가 (0, 0, 0): 선로까지 거리 같은 큰 값이 없다"""
+    placed = _by_name(assembly.place(SEMI, template))
+    if '기둥' in placed:
+        assert placed['기둥'].origin == assembly.ORIGIN
+    verts = [v for p in placed.values() for v in _vertices(p.lines)]
+    assert max(abs(c) for v in verts for c in (v[0], v[2])) < 1.0
+    assert min(v[1] for v in verts) > -1.0

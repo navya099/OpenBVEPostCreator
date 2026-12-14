@@ -2,13 +2,17 @@
 
 에셋 폴더 구조 (예: assets/curve/준고속철도)::
 
-    assembly.json          표지판 설정 + 템플릿 이름 → 설치점과 부품 목록
+    assembly.json          표지판 설정 + 템플릿 이름 → 부품 목록과 판 배치
     parts/기초/*.csv        콘크리트 기초, 베이스 플레이트
     (기둥: "생성": "기둥" + 높이·지름 — infrastructure/parametric.py)
     (표지판: 사각 판 코드 생성, 위치는 infrastructure/signrules.py 규칙)
 
 부품 CSV는 BVE CSV 메시 블록(CreateMeshBuilder …)을 부품 기준점이 원점인 좌표로 담는다.
 기준점은 부품 외곽의 (x 가운데, y 맨 아래, z 가운데)다.
+
+템플릿 좌표의 원점 (0, 0, 0) 은 기둥 아래 가운데다 (터널 벽 부착은 벽에 붙은 표지면의 판 중심).
+선로에서 얼마나 떨어져 세우는지는 템플릿에 넣지 않는다 — 구조물별 offset 설정이 .freeobj x·y 로 정한다.
+템플릿은 선로 왼쪽에 세우는 기준으로 만든다: 선로 중심은 +x 쪽이고, 오른쪽은 .freeobj 회전 180 으로 돌린다.
 
 부착점 (기초·기둥, 부품 형상에서 계산, 부품 좌표):
     하단 = (0, 0, 0)               기준점
@@ -21,9 +25,8 @@ assembly.json::
       "표지판": {"종류": "곡선표", "두께": 0.056, ..., "판": {"표지면": {"폭": 0.3, "높이": 0.2, ...}, ...}},
       "템플릿": {
         "SP_토공용": {
-          "설치점": [-3.463, -1.33, 0.018],
           "부품": [
-            {"이름": "기둥", "생성": "기둥", "높이": 1.88, "지름": 0.06, "부착": "설치점", "위치": [0, 0, 0]},
+            {"이름": "기둥", "생성": "기둥", "높이": 1.88, "지름": 0.06, "부착": "원점", "위치": [0, 0, 0]},
             {"이름": "기초", "부품": "기초/베이스플레이트", "부착": "기둥.하단", "위치": [-0.002, 0.25, -0.001]}
           ],
           "표지판": [
@@ -31,17 +34,17 @@ assembly.json::
             {"이름": "표지면", "판": "표지면", "위치": [0.0, 1.48, 0.0], "회전": [0, 0, 0], "두께": 0.066}
           ]
         },
-        "SP_터널용": {"설치점": [-2.798, 1.599, -0.028], "벽기울기": 5.5, "부품": [], "표지판": [...]}
+        "SP_터널용": {"벽기울기": 5.5, "부품": [], "표지판": [...]}
       }
     }
 
-- ``부착``: ``설치점`` 또는 ``<앞에 나온 부품 이름>.<하단|상단>``. 부품 기준점 = 부착점 + ``위치``.
+- ``부착``: ``원점`` 또는 ``<앞에 나온 부품 이름>.<하단|상단>``. 부품 기준점 = 부착점 + ``위치``.
 - ``생성``: 부품 파일 대신 코드로 만드는 파라메트릭 부품 (``infrastructure/parametric.py``).
 - ``높이`` (선택, 부품 파일): 부품을 세로로 늘이거나 줄여 그 높이로 만든다.
-- ``표지판``: 판 배치 데이터 (판마다 ``판`` 설정 이름, 판 중심 ``위치`` (설치점 기준), ``회전`` [x, y, z]°, ``두께``).
-  판은 중심이 원점으로 만들어지고, ``attach_plate`` 가 판 중심을 ``설치점 + 위치`` 에 놓고 돌린다. 판끼리·판과 기둥 사이
+- ``표지판``: 판 배치 데이터 (판마다 ``판`` 설정 이름, 판 중심 ``위치`` (원점 기준), ``회전`` [x, y, z]°, ``두께``).
+  판은 중심이 원점으로 만들어지고, ``attach_plate`` 가 판 중심을 ``위치`` 에 놓고 돌린다. 판끼리·판과 기둥 사이
   부착 관계는 없어 UI 에서 판마다 자유롭게 옮기고 돌릴 수 있다. 목록이 없으면 ``signrules.auto_layout`` 규칙으로 만든다
-  (처음 만들 때 이 규칙 결과를 저장해 둔다). 터널은 ``설치점`` 이 벽에 붙은 표지면의 판 중심이다.
+  (처음 만들 때 이 규칙 결과를 저장해 둔다).
 - 표지면 텍스처는 ``표지.png`` 로 두고, 조립할 때 템플릿의 주요점 이름(SP_토공용 → ``SP.png``)으로
   바꾼다. 그 뒤의 텍스처 치환(``SP.png`` → ``IP3_SP.png`` 등)은 일반 템플릿과 같다.
 """
@@ -54,7 +57,8 @@ from infrastructure import parametric, signrules
 ASSEMBLY_FILE = 'assembly.json'
 PARTS_DIR = 'parts'
 SIGN_TEXTURE = '표지.png'
-ROOT = '설치점'
+ROOT = '원점'
+ORIGIN = (0.0, 0.0, 0.0)   # 기둥 아래 가운데 (터널: 벽에 붙은 표지면 중심)
 _DECIMALS = 4
 
 
@@ -114,7 +118,7 @@ def place(source_directory: str, template_name: str, spec: dict | None = None,
             raise FileNotFoundError(f'{template_name}: 템플릿 CSV도, {ASSEMBLY_FILE} 조립 정보도 없습니다')
     if signs is None:
         signs = load_sign_config(source_directory)
-    root = tuple(spec[ROOT])
+    root = ORIGIN
     placed: dict[str, PlacedPart] = {}
     for entry in spec['부품']:
         name = entry['이름']
@@ -135,7 +139,6 @@ def place(source_directory: str, template_name: str, spec: dict | None = None,
             points={'하단': origin, '상단': (origin[0], origin[1] + top, origin[2])},
             lines=transform_lines(lines, origin, scale_y))
     if signs:
-        root = tuple(spec[ROOT])
         for item in sign_layout(template_name, spec, signs):
             _check_name(template_name, item['이름'], placed)
             placed[item['이름']] = attach_plate(signrules.resolve(item, root, signs))

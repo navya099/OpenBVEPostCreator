@@ -13,7 +13,9 @@
 - 표지판: 나머지 전부. 파일로 쓰지 않는다. 원래 메시에서 사각 판 부분(표지 이미지 면, R 이미지 면)만 골라
   판 크기(폭·높이)를 뽑아 "표지판" 설정에 넣고, 자동 배치 규칙(infrastructure/signrules.py)으로
   템플릿마다 판 배치 데이터("표지판": 판 중심 위치·회전)를 만들어 넣는다.
-  터널(벽 부착)은 표지 이미지 면에서 설치점(벽에 붙은 표지면의 판 중심)과 벽기울기를 뽑는다.
+  템플릿 좌표 원점은 기둥 아래 가운데(터널은 벽에 붙은 표지면의 판 중심)다. 원래 메시의 선로 거리
+  (예: x -3.47)는 템플릿에 남기지 않는다 — 구조물별 offset 설정이 .freeobj x·y 로 정한다.
+  터널(벽 부착)은 표지 이미지 면에서 표지면 중심(원래 좌표)과 벽기울기를 뽑는다.
   알루미늄 테두리·브래킷·뒷판 장식 등 사각 판이 아닌 부분은 버린다.
 
 검증: 기초는 원래와 블록 단위 1.5mm, 기둥은 외곽 5mm, 표지판 판은 원래 이미지 면 외곽과
@@ -288,9 +290,9 @@ def plate_size(blocks):
 
 
 def wall_mount(template, thickness):
-    """터널 벽 부착: 표지 이미지 면 → (설치점, 벽기울기°)
+    """터널 벽 부착: 표지 이미지 면 → (원래 메시에서의 원점, 벽기울기°)
 
-    설치점은 벽에 붙은 표지면의 기준점(판 중심). 판 앞면 중심이 원래 표지 이미지 면 중심과 같게 하고,
+    원점은 벽에 붙은 표지면의 기준점(판 중심). 판 앞면 중심이 원래 표지 이미지 면 중심과 같게 하고,
     거기서 면 법선 반대(벽 쪽)로 두께/2 들어간 점이다.
     """
     normal, pts = main_face(template.plate_blocks('표지면'))
@@ -325,20 +327,22 @@ def sign_config(templates):
 
 
 def build_spec(template, config):
-    """기둥이 있으면 기둥 하단이 설치점, 기초는 기둥.하단.
-    기둥이 없으면(터널 벽부착) 표지 이미지 면에서 설치점·벽기울기를 뽑는다.
+    """→ (조립 정보, 원래 메시에서의 원점 위치)
+
+    기둥이 있으면 기둥 하단이 원점, 기초는 기둥.하단. 기둥이 없으면(터널 벽부착) 표지 이미지 면에서
+    표지면 중심(원점)·벽기울기를 뽑는다. 원래 위치는 검증에만 쓰고 템플릿에는 넣지 않는다.
     표지판은 자동 배치 규칙(signrules.auto_layout)으로 판 배치 데이터를 만들어 넣는다 (이후 UI 에서 자유롭게 고침).
     """
-    spec = _base_spec(template, config)
+    spec, anchor = _base_spec(template, config)
     spec['표지판'] = signrules.auto_layout(template.name, spec, config)
-    return spec
+    return spec, anchor
 
 
 def _base_spec(template, config):
     by_role = {part.role: (part, pos) for part, pos in template.entries}
     if '기둥' not in by_role:
         root, tilt = wall_mount(template, config['벽두께'])
-        return {assembly.ROOT: root, '벽기울기': tilt, '부품': []}
+        return {'벽기울기': tilt, '부품': []}, root
     pole, root = by_role['기둥']
     height, diameter = pole_size(pole)
     out = [{'이름': '기둥', '생성': '기둥', '높이': height, '지름': diameter, '부착': assembly.ROOT, '위치': [0, 0, 0]}]
@@ -346,7 +350,7 @@ def _base_spec(template, config):
         part, pos = by_role['기초']
         out.append({'이름': '기초', '부품': part.name, '부착': '기둥.하단',
                     '위치': [round(p - b, 4) for p, b in zip(pos, root)]})
-    return {assembly.ROOT: root, '부품': out}
+    return {'부품': out}, root
 
 
 def pole_size(part):
@@ -371,8 +375,9 @@ def write_parts(directory, parts):
             f.writelines(part.csv_lines())
 
 
-def verify(parts_directory, templates, specs, config):
-    """실제 조립(infrastructure.assembly)한 결과와 원래 템플릿 비교 → (기초 최대 오차, {템플릿: 표지판 판 차이})"""
+def verify(parts_directory, templates, specs, config, anchors):
+    """실제 조립(infrastructure.assembly)한 결과를 원래 위치(anchors)로 옮겨 원래 템플릿과 비교
+    → (기초 최대 오차, {템플릿: 표지판 판 차이})"""
     worst = 0.0
     sign_diffs = {}
     for name, t in templates.items():
@@ -382,7 +387,7 @@ def verify(parts_directory, templates, specs, config):
         assembled = []
         sign_diffs[name] = {}
         for placed in assembly.place(parts_directory, name, specs[name], config):
-            blocks = _blocks_of(placed.lines)
+            blocks = _blocks_of(assembly.transform_lines(placed.lines, anchors[name]))
             if placed.name == '기둥':
                 _check_pole(name, pole_blocks, blocks)
             elif placed.part == '생성:판':
@@ -464,10 +469,10 @@ def dump_assembly(config, specs):
     items = list(specs.items())
     for n, (name, value) in enumerate(items):
         comma = ',' if n < len(items) - 1 else ''
-        head = f'    {dumps(name)}: {{{dumps(assembly.ROOT)}: {dumps(value[assembly.ROOT])}'
+        head = f'    {dumps(name)}: {{'
         if '벽기울기' in value:
-            head += f', "벽기울기": {dumps(value["벽기울기"])}'
-        out.append(head + ',')
+            head += f'"벽기울기": {dumps(value["벽기울기"])},'
+        out.append(head)
         for n2, key in enumerate(('부품', '표지판')):
             last = n2 == 1
             entries = value.get(key, [])
@@ -484,9 +489,10 @@ def dump_assembly(config, specs):
 
 
 DESCRIPTION = ('표지판: 사각 판 설정(크기·이미지)과 자동 배치 규칙 값. '
-               '템플릿: 이름 → 설치점, 부품(이름, parts/ 아래 경로 또는 "생성": 파라메트릭 부품, 부착점, '
-               '부착점에서의 위치 [x, y, z]), 표지판(판마다 판 설정 이름, 판 중심 위치 [x, y, z](설치점 기준), '
-               '회전 [x, y, z](도), 두께 — 처음엔 자동 배치 규칙이 만들고 이후 자유롭게 고친다). 터널은 벽기울기(도). '
+               '템플릿: 이름 → 부품(이름, parts/ 아래 경로 또는 "생성": 파라메트릭 부품, 부착점, '
+               '부착점에서의 위치 [x, y, z]), 표지판(판마다 판 설정 이름, 판 중심 위치 [x, y, z](원점 기준), '
+               '회전 [x, y, z](도), 두께 — 처음엔 자동 배치 규칙이 만들고 이후 자유롭게 고친다). 터널은 벽기울기(도). 원점 = 기둥 아래 가운데(터널은 벽에 붙은 표지면 중심), '
+               '선로 왼쪽 기준. 선로까지 거리는 구조물별 offset 설정. '
                'infrastructure/assembly.py, infrastructure/signrules.py 참고')
 
 
@@ -497,10 +503,12 @@ def main():
     args = ap.parse_args()
     templates, parts = split(args.directory)
     config, sizes = sign_config(templates)
-    specs = {name: build_spec(t, config) for name, t in templates.items()}
+    built = {name: build_spec(t, config) for name, t in templates.items()}
+    specs = {name: spec for name, (spec, _) in built.items()}
+    anchors = {name: anchor for name, (_, anchor) in built.items()}
     with tempfile.TemporaryDirectory() as tmp:
         write_parts(tmp, parts)
-        worst, sign_diffs = verify(tmp, templates, specs, config)
+        worst, sign_diffs = verify(tmp, templates, specs, config, anchors)
     print(f'템플릿 {len(templates)}개 → 기초 부품 파일 {len(file_parts(parts))}개 + 파라메트릭 기둥 + 규칙 배치 표지판 '
           f'(기초 오차 최대 {worst * 1000:.2f}mm)')
     for part in parts:
@@ -513,9 +521,10 @@ def main():
         for size, users in sorted(variants.items(), key=lambda kv: -len(kv[1])):
             used = '← 사용' if config['판'][key]['폭'] == size[0] and config['판'][key]['높이'] == size[1] else ''
             print(f'    {key} {size} ×{len(users)} {used}')
+    print('  원래 메시에서의 원점 위치 (템플릿에는 안 넣음 — 구조물별 offset 설정 참고):')
     for name, spec in specs.items():
-        if '벽기울기' in spec:
-            print(f'  {name}: 벽 설치점 {spec[assembly.ROOT]} 벽기울기 {spec["벽기울기"]}°')
+        tilt = f' 벽기울기 {spec["벽기울기"]}°' if '벽기울기' in spec else ''
+        print(f'    {name}: {anchors[name]}{tilt}')
     print('  규칙 배치 판과 원래 이미지 면의 외곽 차이 (mm):')
     for name, diffs in sign_diffs.items():
         print(f'    {name}: ' + ', '.join(f'{k} {v * 1000:.0f}' for k, v in diffs.items()))

@@ -6,16 +6,16 @@
     {"이름": "반경판", "판": "반경판", "위치": [0.0, 1.75, 0.0], "회전": [0, 180, 0], "두께": 0.056}
 
 - ``판``: assembly.json ``"표지판"."판"`` 의 판 설정 이름 (크기·이미지). 같은 판을 여러 장 써도 된다.
-- ``위치``: 판 중심(기준점)의 설치점 기준 좌표 [x, y, z] (m).
+- ``위치``: 판 중심(기준점)의 원점(기둥 아래 가운데) 기준 좌표 [x, y, z] (m).
 - ``회전``: [x, y, z] 축 회전 (도). x → y → z 순서로 돈다 (행렬 Rz·Ry·Rx).
   y 180 이면 판을 뒤집어 이미지가 +z(뒤) 를 본다. 벽 부착판은 y ∓90 으로 선로를 보게 한다.
 - 선택: ``두께`` (없으면 설정의 두께), ``뒷면`` (판 설정의 뒷면 대신 쓸 재질), ``폭``·``높이`` (판 설정 대신).
 
-부착기는 판 중심을 ``설치점 + 위치`` 에 놓고 ``회전`` 만큼 돌리면 끝이다. 판끼리, 판과 기둥 사이에 부착 관계는 없다.
+부착기는 판 중심을 ``위치`` 에 놓고 ``회전`` 만큼 돌리면 끝이다. 판끼리, 판과 기둥 사이에 부착 관계는 없다.
 그래서 기둥 하나에 판을 몇 장이든 어디든 둘 수 있고, UI 에서 판마다 위치·회전을 바꾸면 그대로 반영된다.
 
 자동 배치 규칙 (``auto_layout``): 템플릿에 ``"표지판"`` 목록이 없을 때, 또는 처음 만들 때 위 데이터를 만든다.
-좌표: x 는 선로 가로(설치점 x < 0 이면 선로 중심은 +x 쪽), y 위, z 열차 진행 방향. 판 앞면은 -z.
+좌표: x 는 선로 가로(템플릿은 선로 왼쪽 기준이라 선로 중심은 +x 쪽), y 위, z 열차 진행 방향. 판 앞면은 -z.
 
 어떤 판을 붙이나 (제표 종류별, ``PLATE_RULES``)
     곡선표: 위에서부터 [반경판(SP·BC·PS·EC만), 표지면]
@@ -26,7 +26,7 @@
     토공 (기둥중앙): 판들을 기둥 축에 가운데 맞춰 기둥 꼭대기부터 아래로 쌓는다. 판 두께는
                     ``두께`` 와 (기둥 지름 + 2×``기둥여유``) 중 큰 값 — 판이 기둥을 감싼다.
     교량 (기둥측면): 쌓는 방식은 같고, 판의 기둥 쪽 끝을 기둥 뒷면(선로 반대쪽)에 맞춰 선로 쪽으로 내민다.
-    터널 (벽):     설치점 = 벽에 붙은 표지면의 판 중심. 표지면은 뒷면이 벽에 닿고 선로를 본다.
+    터널 (벽):     원점 = 벽에 붙은 표지면의 판 중심. 표지면은 뒷면이 벽에 닿고 선로를 본다.
                     나머지 판(반경판)은 표지면 위 ``벽_반경판_간격`` 에 벽과 직각으로 선로 쪽에 내민다.
                     템플릿의 ``벽기울기``(도) 만큼 표지면 중심을 축으로 전체를 기울인다
                     (위가 선로에서 멀어지는 쪽이 +).
@@ -75,9 +75,7 @@ def mount_of(template_name: str) -> str:
     return MOUNTS[structure]
 
 
-def toward_track(root) -> int:
-    """선로 중심 쪽 x 방향 (+1 / -1)"""
-    return 1 if root[0] <= 0 else -1
+TOWARD_TRACK = 1   # 템플릿은 선로 왼쪽 기준: 선로 중심 쪽 x 방향 (오른쪽은 .freeobj 회전 180)
 
 
 def plate_key(config: dict, name: str, mount: str) -> str:
@@ -95,14 +93,14 @@ def plate_spec(config: dict, name: str, mount: str) -> dict:
 # ---- 자동 배치 규칙: 판 배치 데이터를 만든다 ----
 
 def auto_layout(template_name: str, spec: dict, config: dict) -> list[dict]:
-    """규칙으로 판 배치 데이터(템플릿 "표지판" 목록)를 만든다. 위치는 설치점 기준."""
+    """규칙으로 판 배치 데이터(템플릿 "표지판" 목록)를 만든다. 위치는 원점(기둥 아래 가운데) 기준."""
     kind, _ = split_template_name(template_name)
     rule = PLATE_RULES.get(config.get('종류', '곡선표'))
     if rule is None:
         raise ValueError(f'표지판 종류 규칙이 없습니다: {config.get("종류")}')
     plates = rule(kind)
     mount = mount_of(template_name)
-    toward = toward_track(spec['설치점'])
+    toward = TOWARD_TRACK
     if mount == '벽':
         return _wall(plates, toward, spec.get('벽기울기', 0.0), config, mount)
     pole = next((e for e in spec['부품'] if e.get('생성') == '기둥'), None)
@@ -125,7 +123,7 @@ def _r(v, digits=4):
 
 
 def _on_pole(plates, toward, pole, config, mount):
-    """기둥(설치점 = 기둥 아래 가운데) 꼭대기부터 아래로 쌓는다"""
+    """기둥(원점 = 기둥 아래 가운데) 꼭대기부터 아래로 쌓는다"""
     diameter = pole['지름']
     base = pole.get('위치', [0, 0, 0])
     thickness = max(config['두께'], diameter + 2 * config.get('기둥여유', 0.0))
@@ -141,7 +139,7 @@ def _on_pole(plates, toward, pole, config, mount):
 
 
 def _wall(plates, toward, tilt_degrees, config, mount):
-    """설치점 = 벽에 붙은 표지면 중심. 나머지 판은 그 위에 벽과 직각으로."""
+    """원점 = 벽에 붙은 표지면 중심. 나머지 판은 그 위에 벽과 직각으로."""
     tilt = toward * tilt_degrees
     thickness = config['벽두께']
     (flat_name, _), flags = plates[-1], plates[:-1]
