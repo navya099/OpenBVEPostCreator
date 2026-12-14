@@ -1,5 +1,7 @@
 import os
 
+from infrastructure import assembly
+
 class CSVManager:
     """CSV처리용 모듈"""
     @staticmethod
@@ -23,10 +25,9 @@ class CSVManager:
         Returns:
             사본 파일 경로
         """
-        open_file = os.path.join(source_directory, f'{open_filename}.csv')
         output_file = os.path.join(work_directory, f'{output_filename}.csv')
 
-        lines = CSVManager._read_lines(open_file)
+        lines = CSVManager.template_lines(source_directory, open_filename)
         for add_file in append_files:
             if lines and not lines[-1].endswith('\n'):
                 lines[-1] += '\n'
@@ -42,6 +43,14 @@ class CSVManager:
             f.writelines(new_lines)
 
         return output_file
+
+    @staticmethod
+    def template_lines(source_directory: str, template_name: str) -> list[str]:
+        """템플릿 CSV 내용. 통짜 CSV가 없으면 부품 조립 정보(assembly.json)로 만든다."""
+        path = os.path.join(source_directory, f'{template_name}.csv')
+        if os.path.exists(path):
+            return CSVManager._read_lines(path)
+        return assembly.assemble_lines(source_directory, template_name)
 
     @staticmethod
     def _read_lines(path):
