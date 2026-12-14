@@ -17,6 +17,8 @@ eggs/
 lib/
 lib64/
 parts/
+# 에셋 부품 조립식 템플릿 (assets/<제표>/<노선>/parts/) 은 저장소에 포함
+!assets/**/parts/
 sdist/
 var/
 wheels/
