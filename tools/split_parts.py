@@ -23,6 +23,7 @@ import glob
 import json
 import os
 import sys
+import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -237,19 +238,62 @@ def split(directory):
     return templates, parts
 
 
-def verify(directory, templates):
-    """조립 결과와 원래 템플릿을 블록 단위로 비교"""
+def build_spec(entries):
+    """[(부품, 기준점 절대좌표)] → 부착점 구조 조립 정보
+
+    기둥이 있으면 기둥 하단이 설치점, 기초는 기둥.하단, 표지면은 기둥.상단에 붙인다.
+    기둥이 없으면(터널 벽부착) 표지면이 설치점. 반경판·뒷판·부속은 표지면.하단에 붙인다.
+    """
+    def rel(pos, base):
+        return [round(p - b, 4) for p, b in zip(pos, base)]
+
+    named = [(part.kind or part.role, part, pos) for part, pos in entries]
+    by_name = {n: (part, pos) for n, part, pos in named}
+    if '기둥' in by_name:
+        root_name = '기둥'
+    else:
+        root_name = '표지면' if '표지면' in by_name else named[0][0]
+    root_part, root = by_name[root_name]
+    points = {}
+
+    def add_points(name, part, pos):
+        top = max(v[1] for local, _ in part.blocks for v in local)
+        points[f'{name}.하단'] = pos
+        points[f'{name}.상단'] = [pos[0], round(pos[1] + top, 4), pos[2]]
+
+    out = [{'이름': root_name, '부품': root_part.name, '부착': assembly.ROOT, '위치': [0, 0, 0]}]
+    add_points(root_name, root_part, root)
+    order = ['기초', '표지면', '반경판', '뒷판', '부속']
+    for name in sorted((n for n, _, _ in named if n != root_name), key=order.index):
+        part, pos = by_name[name]
+        if name == '기초':
+            ref = f'{root_name}.하단'
+        elif name == '표지면':
+            ref = f'{root_name}.상단'
+        else:
+            ref = '표지면.하단' if '표지면' in by_name else f'{root_name}.하단'
+        out.append({'이름': name, '부품': part.name, '부착': ref, '위치': rel(pos, points[ref])})
+        add_points(name, part, pos)
+    return {assembly.ROOT: root, '부품': out}
+
+
+def write_parts(directory, parts):
+    for part in parts:
+        path = assembly.part_path(directory, part.name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w', encoding='utf-8') as f:
+            f.writelines(part.csv_lines())
+
+
+def verify(parts_directory, templates, specs):
+    """실제 조립(infrastructure.assembly)한 결과와 원래 템플릿을 블록 단위로 비교"""
     worst = 0.0
     for name, (entries, blocks, sign_texture) in templates.items():
         assembled = []
-        for part, pos in entries:
-            for local, lines in part.blocks:
-                verts = [[v[k] + pos[k] for k in range(3)] + v[3:] for v in local]
-                tex = next((ln.split(',')[1].strip() for ln in lines
-                            if ln.split(',')[0].strip().lower() == 'loadtexture'), None)
-                if tex == assembly.SIGN_TEXTURE:
-                    tex = sign_texture
-                assembled.append((tex, verts))
+        for placed in assembly.place(parts_directory, name, specs[name]):
+            for b in _blocks_of(placed.lines):
+                tex = sign_texture if b.texture == assembly.SIGN_TEXTURE else b.texture
+                assembled.append((tex, b.vertices))
         original = [(TEXTURE_FIXES.get(b.texture, b.texture), b.vertices) for b in blocks if b.vertices]
         if len(original) != len(assembled):
             raise AssertionError(f'{name}: 블록 수 {len(original)} != {len(assembled)}')
@@ -269,20 +313,36 @@ def verify(directory, templates):
     return worst
 
 
+def _blocks_of(lines):
+    blocks, cur = [], None
+    for line in lines:
+        line = line.rstrip('\n')
+        if line.split(',')[0].strip().lower() == 'createmeshbuilder':
+            cur = []
+            blocks.append(cur)
+        if cur is not None and line.strip() and not line.strip().startswith(';'):
+            cur.append(line)
+    return [Block(b) for b in blocks]
+
+
 def dump_assembly(data):
     """사람이 고치기 쉽게 부품 하나를 한 줄로"""
+    dumps = lambda v: json.dumps(v, ensure_ascii=False)
     out = ['{']
     items = list(data.items())
     for n, (name, value) in enumerate(items):
         comma = ',' if n < len(items) - 1 else ''
         if isinstance(value, str):
-            out.append(f'  {json.dumps(name, ensure_ascii=False)}: {json.dumps(value, ensure_ascii=False)}{comma}')
+            out.append(f'  {dumps(name)}: {dumps(value)}{comma}')
             continue
-        out.append(f'  {json.dumps(name, ensure_ascii=False)}: [')
-        for m, entry in enumerate(value):
-            c2 = ',' if m < len(value) - 1 else ''
-            out.append(f'    {json.dumps(entry, ensure_ascii=False)}{c2}')
-        out.append(f'  ]{comma}')
+        out.append(f'  {dumps(name)}: {{')
+        out.append(f'    {dumps(assembly.ROOT)}: {dumps(value[assembly.ROOT])},')
+        out.append(f'    "부품": [')
+        for m, entry in enumerate(value['부품']):
+            c2 = ',' if m < len(value['부품']) - 1 else ''
+            out.append(f'      {dumps(entry)}{c2}')
+        out.append('    ]')
+        out.append(f'  }}{comma}')
     out.append('}')
     return '\n'.join(out) + '\n'
 
@@ -293,20 +353,19 @@ def main():
     ap.add_argument('--apply', action='store_true')
     args = ap.parse_args()
     templates, parts = split(args.directory)
-    worst = verify(args.directory, templates)
+    specs = {name: build_spec(entries) for name, (entries, _, _) in templates.items()}
+    with tempfile.TemporaryDirectory() as tmp:
+        write_parts(tmp, parts)
+        worst = verify(tmp, templates, specs)
     print(f'템플릿 {len(templates)}개 → 부품 {len(parts)}개 (조립 오차 최대 {worst * 1000:.2f}mm)')
     for part in parts:
         print(f'  {part.name}: {len(part.blocks)}블록 {part.textures()} ← {", ".join(part.used_by)}')
     if not args.apply:
         return
-    for part in parts:
-        path = os.path.join(args.directory, assembly.PARTS_DIR, *part.name.split('/')) + '.csv'
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, 'w', encoding='utf-8') as f:
-            f.writelines(part.csv_lines())
-    data = {'_설명': '템플릿 이름 → 놓을 부품(parts/ 아래 경로)과 기준점 위치 [x, y, z]. infrastructure/assembly.py 참고'}
-    for name, (entries, _, _) in templates.items():
-        data[name] = [{'부품': part.name, '위치': pos} for part, pos in entries]
+    write_parts(args.directory, parts)
+    data = {'_설명': '템플릿 이름 → 설치점과 부품(이름, parts/ 아래 경로, 부착점, 부착점에서의 위치 [x, y, z]). '
+                   'infrastructure/assembly.py 참고'}
+    data.update(specs)
     with open(os.path.join(args.directory, assembly.ASSEMBLY_FILE), 'w', encoding='utf-8') as f:
         f.write(dump_assembly(data))
     for name in templates:

@@ -1,4 +1,5 @@
 """부품 조립식 템플릿 (assets/<제표>/<노선>/assembly.json + parts/)"""
+import copy
 import os
 import re
 
@@ -35,7 +36,7 @@ def test_assembled_template(template):
 
 
 def test_every_part_is_used():
-    used = {e['부품'] for entries in assembly.load_assembly(SEMI).values() for e in entries}
+    used = {e['부품'] for spec in assembly.load_assembly(SEMI).values() for e in spec['부품']}
     files = {os.path.relpath(os.path.join(d, f), os.path.join(SEMI, assembly.PARTS_DIR))[:-4].replace(os.sep, '/')
              for d, _, fs in os.walk(os.path.join(SEMI, assembly.PARTS_DIR)) for f in fs}
     assert used == files
@@ -52,3 +53,72 @@ def test_translate_and_format():
 def test_missing_template_message(tmp_path):
     with pytest.raises(FileNotFoundError, match='assembly.json'):
         CSVManager.template_lines(str(tmp_path), 'SP_토공용')
+
+
+def test_attachment_structure():
+    """기둥은 설치점, 기초는 기둥 하단, 표지면은 기둥 상단, 나머지 표지판은 표지면에 붙는다"""
+    for name, spec in assembly.load_assembly(SEMI).items():
+        attach = {e['이름']: e['부착'] for e in spec['부품']}
+        root = '기둥' if '기둥' in attach else '표지면'
+        assert attach[root] == assembly.ROOT, name
+        if '기초' in attach:
+            assert attach['기초'] == '기둥.하단', name
+        if root == '기둥':
+            assert attach['표지면'] == '기둥.상단', name
+        for sub in ('반경판', '뒷판', '부속'):
+            if sub in attach:
+                assert attach[sub] == '표지면.하단', name
+
+
+def _spec(name):
+    return copy.deepcopy(assembly.load_assembly(SEMI)[name])
+
+
+def _by_name(placed):
+    return {p.name: p for p in placed}
+
+
+def test_pole_height_moves_sign():
+    """기둥 높이를 바꾸면 기둥 상단에 붙은 표지면과, 표지면에 붙은 반경판·뒷판이 그만큼 따라간다"""
+    spec = _spec('BC_토공용')
+    before = _by_name(assembly.place(SEMI, 'BC_토공용', spec))
+    height = before['기둥'].points['상단'][1] - before['기둥'].origin[1]
+    next(e for e in spec['부품'] if e['이름'] == '기둥')['높이'] = height + 0.5
+    after = _by_name(assembly.place(SEMI, 'BC_토공용', spec))
+    assert after['기둥'].origin == before['기둥'].origin                 # 기둥 아래는 그대로
+    for name in ('표지면', '반경판', '뒷판'):
+        dy = after[name].origin[1] - before[name].origin[1]
+        assert dy == pytest.approx(0.5), name
+    # 기둥 메시도 실제로 늘어난다
+    top = max(float(l.split(',')[2]) for l in after['기둥'].lines if l.startswith('AddVertex'))
+    assert top == pytest.approx(after['기둥'].points['상단'][1], abs=1e-3)
+
+
+def test_moving_sign_moves_its_attachments():
+    spec = _spec('SP_토공용')
+    before = _by_name(assembly.place(SEMI, 'SP_토공용', spec))
+    entry = next(e for e in spec['부품'] if e['이름'] == '표지면')
+    entry['위치'] = [entry['위치'][0] + 0.2, entry['위치'][1] - 0.1, entry['위치'][2]]
+    after = _by_name(assembly.place(SEMI, 'SP_토공용', spec))
+    for name in ('표지면', '반경판', '부속'):
+        assert after[name].origin[0] - before[name].origin[0] == pytest.approx(0.2)
+        assert after[name].origin[1] - before[name].origin[1] == pytest.approx(-0.1)
+    assert after['기둥'].origin == before['기둥'].origin and after['기초'].origin == before['기초'].origin
+
+
+def test_swap_sign_part():
+    """표지판 종류 바꾸기: 부품 경로만 바꾸면 같은 부착점에 다른 표지판이 붙는다"""
+    spec = _spec('PC_토공용')
+    entry = next(e for e in spec['부품'] if e['이름'] == '표지면')
+    entry['부품'] = '표지판/표지면_교량·토공'
+    placed = _by_name(assembly.place(SEMI, 'PC_토공용', spec))
+    assert placed['표지면'].part == '표지판/표지면_교량·토공'
+    assert placed['표지면'].origin[1] == pytest.approx(placed['기둥'].points['상단'][1] + entry['위치'][1])
+
+
+@pytest.mark.parametrize('ref, message', [('없는부품.상단', '앞에 없습니다'), ('기둥.중간', '부착점')])
+def test_bad_attachment(ref, message):
+    spec = _spec('PC_토공용')
+    spec['부품'][-1]['부착'] = ref
+    with pytest.raises(ValueError, match=message):
+        assembly.place(SEMI, 'PC_토공용', spec)
