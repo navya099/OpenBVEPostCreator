@@ -15,18 +15,21 @@ class GradeGenerator(BaseObjectGenerator):
 
     def build(self):
         info_path = self.state.info_path
+        if self.state.is_reverse:
+            self.log(f"{self.NAME}는 아직 역방향을 지원하지 않아 정방향으로 생성합니다.")
         # 전략 선택
         builder = VIPPreprocessor.get_builder(info_path)
 
         # 전처리 + vip데이터빌드
-        prepared = builder.preprocess(info_path, self.brokenchain)
-        vipdatas = builder.build(prepared, self.brokenchain)
+        prepared = builder.preprocess(info_path)
+        vipdatas = builder.build(prepared)
 
         # object데이터 빌드
         processor = ProfileProcessor(self.source_directory, self.work_directory,
                                      self.state.target_directory, self.state.alignment_type, self.state.offset,
                                      self.state.start_index, self.log)
-        return processor.build(self.start_sta, self.end_sta, vipdatas, self.structure_processor)
+        return processor.build(self.start_sta, self.end_sta, vipdatas, self.structure_processor,
+                               brokenchain=self.brokenchain)
 
     def output_files(self, objectdatas):
         output_manager = self.create_output_manager(GradeOutputManager)

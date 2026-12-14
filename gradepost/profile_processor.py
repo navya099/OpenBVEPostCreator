@@ -31,13 +31,15 @@ class ProfileProcessor:
         self.start_idx = start_idx
         self.log = log
 
-    def build(self, start: float, end: float,vipdats: list[VIPdata], structure_processor: StructureProcessor) -> list[VIPObjectDATA]:
+    def build(self, start: float, end: float,vipdats: list[VIPdata], structure_processor: StructureProcessor,
+              brokenchain: float = 0.0) -> list[VIPObjectDATA]:
         """주어진 구간 정보를 처리하여 이미지 및 CSV 생성
         Arguments:
             start: 시작 측점
             end: 끝 측점
             vipdats: vip데이터 리스트
             structure_processor: 구조물 프로세서
+            brokenchain: 파정 값. 위치는 설계측점 그대로, 표지판 글자와 구조물 판정은 운영측점(설계 + 파정)
         Returns:
             objects: 오브젝트 데이터
             """
@@ -63,10 +65,10 @@ class ProfileProcessor:
 
             for key, value in lines:
                 current_sta = value
-                current_structure = structure_processor.define_bridge_tunnel_at_station(current_sta)
+                current_structure = structure_processor.define_bridge_tunnel_at_station(current_sta + brokenchain)
                 if key == 'VIP':#vip만 별도처리
                     self.process_vertical(vip, current_distance, key, current_structure)
-                self.process_verticulcurve(vip, key, value)
+                self.process_verticulcurve(vip, key, value + brokenchain)
 
                 img_f_name = f'VIP{vip.VIPNO}_{key}'
                 openfile_name = f'{key}_{current_structure}용'

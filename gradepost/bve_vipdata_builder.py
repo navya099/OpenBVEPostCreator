@@ -7,7 +7,7 @@ from model.grade.vipdata import VIPdata
 
 class BVEVIPDATABuilder(VIPDATABuilder):
     """BVE용 VIP빌더"""
-    def preprocess(self, data, brokenchain):
+    def preprocess(self, data):
         """전처리 메서드"""
         from gradepost.preprocessor import VIPPreprocessor
         lines = try_read_file(data)
@@ -15,7 +15,7 @@ class BVEVIPDATABuilder(VIPDATABuilder):
         return VIPPreprocessor.create_sections(lines)
 
     # 핵심로직(클래스화로 구조변경)
-    def build(self, data,  broken_chain) -> list[VIPdata]:
+    def build(self, data) -> list[VIPdata]:
         """
         주어진 종단 기울기 구간 데이터를 기반으로 VIP(Vertical Inflection Point) 정보를 생성합니다.
 
@@ -27,7 +27,6 @@ class BVEVIPDATABuilder(VIPDATABuilder):
                 - 각 구간은 (station, slope) 튜플의 리스트로 구성되며,
                   station은 거리값(m), slope는 기울기(m/m)입니다.
                 - 예: [[(1000.0, -0.025), (1100.0, 0.005)], [(1200.0, 0.005), (1300.0, -0.010)]]
-            broken_chain: 파정값
         Returns:
             list[VIPdata]: VIPdata 객체들의 리스트
                 - 각 VIPdata는 하나의 종곡선 구간에 대한 정보를 담고 있습니다.
@@ -46,11 +45,6 @@ class BVEVIPDATABuilder(VIPDATABuilder):
             bvc_staion, prev_pitch = section[0]
             evc_staion, next_pitch = section[-1]
             vip_staion = (evc_staion + bvc_staion) / 2
-
-            # 파정 적용
-            bvc_staion += broken_chain
-            evc_staion += broken_chain
-            vip_staion += broken_chain
 
             # 종곡선 제원 계산
             vertical_length = evc_staion - bvc_staion  # 종곡선 길이

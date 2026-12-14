@@ -7,7 +7,7 @@ from model.curve.ipdata import IPdata
 
 class BVECURVEDATABuilder(CurveDATABuilder):
     """BVE용 CURVE데이터빌더"""
-    def preprocess(self, data, brokenchain):
+    def preprocess(self, data):
         """전처리 메서드"""
         from curvepost.preprocessor import CurvePreprocessor
         lines = try_read_file(data)
@@ -15,7 +15,7 @@ class BVECURVEDATABuilder(CurveDATABuilder):
         return CurvePreprocessor.process_sections(lines)
 
     # 핵심로직(클래스화로 구조변경)
-    def build(self, data,  broken_chain):
+    def build(self, data):
         ipdatas: list[IPdata] = []
         i = 1
         for section in data:
@@ -75,8 +75,6 @@ class BVECURVEDATABuilder(CurveDATABuilder):
                 # STA 결정 직후
                 bc_sta = section[0][0]
                 ec_sta = section[-1][0]
-                bc_sta += broken_chain
-                ec_sta += broken_chain
 
                 # IPdata 생성 (예시, 필요에 따라 STA값 할당 조정)
                 ipdata = IPdata(
@@ -95,11 +93,6 @@ class BVECURVEDATABuilder(CurveDATABuilder):
                 pc_sta = pc_sta
                 cp_sta = cp_sta
                 ps_sta = section[-1][0]
-
-                sp_sta += broken_chain
-                pc_sta += broken_chain
-                cp_sta += broken_chain
-                ps_sta += broken_chain
                 ipdata = IPdata(
                     IPNO=i,
                     curvetype=curvetype,

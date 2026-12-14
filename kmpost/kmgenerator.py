@@ -11,6 +11,8 @@ class KMGenerator(BaseObjectGenerator):
 
     def build(self):
         interval = 100 if self.state.alignment_type == '도시철도' else 200
+        if self.state.is_reverse and self.brokenchain:
+            self.log("역방향에서는 '역방향 시작 측점'이 운영측점을 정하므로 파정 값은 무시합니다.")
         self.log("KM Object 생성 중...")
         builder = KMObjectBuilder(
             self.start_sta,
@@ -20,7 +22,8 @@ class KMGenerator(BaseObjectGenerator):
             offset=self.state.offset,
             interval=interval,
             reverse_start=self.state.reverse_start,
-            is_reverse=self.state.is_reverse
+            is_reverse=self.state.is_reverse,
+            brokenchain=self.brokenchain,
         )
         return builder.run()
 

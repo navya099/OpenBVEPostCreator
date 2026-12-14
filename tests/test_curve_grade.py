@@ -24,15 +24,15 @@ def test_curve_preprocess_and_build():
     rows = CurvePreprocessor.remove_duplicate_radius(CURVE_ROWS)
     sections = CurvePreprocessor.process_sections(rows)
     assert sections[0] == [(0, 0.0, 0.0)]
-    ips = BVECURVEDATABuilder().build(sections, 10)
+    ips = BVECURVEDATABuilder().build(sections)
     assert len(ips) == 2
     spiral, circle = ips
     assert spiral.curvetype == '완화곡선' and spiral.curve_direction == CurveDirection.LEFT
     assert (spiral.radius, spiral.cant) == (400, 80)
-    assert (spiral.SP_STA, spiral.PC_STA, spiral.CP_STA, spiral.PS_STA) == (110, 210, 310, 410)
+    assert (spiral.SP_STA, spiral.PC_STA, spiral.CP_STA, spiral.PS_STA) == (100, 200, 300, 400)
     assert circle.curvetype == '원곡선' and circle.curve_direction == CurveDirection.RIGHT
-    assert (circle.IPNO, circle.radius, circle.BC_STA, circle.EC_STA) == (2, 800, 510, 710)
-    assert get_curve_lines(circle) == [['BC', 510], ['EC', 710]]
+    assert (circle.IPNO, circle.radius, circle.BC_STA, circle.EC_STA) == (2, 800, 500, 700)
+    assert get_curve_lines(circle) == [['BC', 500], ['EC', 700]]
 
 
 def test_curve_flag():
@@ -47,12 +47,12 @@ def test_grade_preprocess_and_build():
     lines = VIPPreprocessor.remove_duplicate_pitch(rows)
     sections = VIPPreprocessor.create_sections(lines)
     assert sections == [[(0.0, 0.002), (20.0, 0.004)], [(200.0, -0.003), (210.0, -0.001), (220.0, 0.001)]]
-    vips = BVEVIPDATABuilder().build(sections, 5)
+    vips = BVEVIPDATABuilder().build(sections)
     assert [v.isvcurve for v in vips] == [False, True]
     v = vips[1]
-    assert (v.BVC_STA, v.VIP_STA, v.EVC_STA, v.seg) == (205, 215, 225, '오목형')
+    assert (v.BVC_STA, v.VIP_STA, v.EVC_STA, v.seg) == (200, 210, 220, '오목형')
     assert v.vradius == pytest.approx(20 / 0.004)
-    assert get_vcurve_lines(vips[0]) == [['VIP', 15.0]]
+    assert get_vcurve_lines(vips[0]) == [['VIP', 10.0]]
     assert format_grade(-0.0125) == '-12.5' and format_grade(0.003) == '3'
 
 

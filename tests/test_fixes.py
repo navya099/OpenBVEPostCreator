@@ -47,7 +47,7 @@ def test_c3d_builder_keeps_last_vip(tmp_path):
     cols = ['번호', 'PVI 측점', '종단 진입부 경사', '종단 진출부 경사', '종단 원곡선 유형', '종단 원곡선 길이', '원곡선 반지름']
     pd.DataFrame([[1, 100, 0, 5, '오목형', 40, 8000], [2, 500, 5, -3, '볼록형', 60, 7500]],
                  columns=cols).to_excel(path, index=False)
-    vips = C3DVIPDATABuilder().build(str(path), 0)
+    vips = C3DVIPDATABuilder().build(str(path))
     assert [v.VIP_STA for v in vips] == [100, 500]
     assert (vips[1].BVC_STA, vips[1].EVC_STA) == (470, 530)
 
@@ -122,6 +122,7 @@ def test_base_generator_template_flow(tmp_path):
                      alignment_type='일반철도', structure_excel_path=str(excel))
     logs = []
     Dummy(state, logs.append, GeneratorPaths(str(tmp_path / 'src'), str(tmp_path / 'work'))).generate()
-    assert calls == [(50, 1050, '터널'), ['r']], logs
+    # 작업 범위는 설계측점 그대로, 구조물 판정만 운영측점(파정 50 적용: 터널 350~450)
+    assert calls == [(0, 1000, '터널'), ['r']], logs
     assert sorted(p.name for p in (tmp_path / 'work').iterdir()) == ['a.png']
     assert logs[-1] == '모든 작업이 완료됐습니다.'

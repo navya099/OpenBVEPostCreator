@@ -20,7 +20,12 @@ class CurveProcessor:
         self.processor = CurveLineProcessor(source_directory, work_directory, al_type, log)
         self.factory = CurveObjectFactory(offset)
 
-    def build(self, start, end, ipdatas, structure_processor):
+    def build(self, start, end, ipdatas, structure_processor, brokenchain=0.0):
+        """곡선표 오브젝트 생성
+
+        start/end/IP 측점은 설계측점. 위치는 설계측점 그대로 쓰고,
+        표지판 글자와 구조물 판정은 운영측점(설계 + 파정)으로 한다.
+        """
         object_index = self.start_idx
         objects = []
         object_folder = object_folder_from(self.target_directory)
@@ -28,8 +33,9 @@ class CurveProcessor:
         valid_ips = self.filter.filter(ipdatas, start, end)
         for ip, lines in valid_ips:
             for curvetype, station in lines:
-                structure = structure_processor.define_bridge_tunnel_at_station(station)
-                station_text = format_station_km(station)
+                label_station = station + brokenchain
+                structure = structure_processor.define_bridge_tunnel_at_station(label_station)
+                station_text = format_station_km(label_station)
                 img_f_name = f'IP{ip.IPNO}_{curvetype}'
                 openfile_name = f'{curvetype}_{structure}용'
                 speed = int(cal_speed(ip.radius))

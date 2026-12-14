@@ -49,8 +49,13 @@ class BaseObjectGenerator:
 
     # ── 공통 단계 ─────────────────────────────────────────────────
     def calculate_stations(self):
-        bc = self.brokenchain
-        return self.state.start_station + bc, self.state.end_station + bc
+        """작업 범위 (설계측점).
+
+        오브젝트 위치는 노선 파일과 같은 설계측점으로 쓰고, 파정(운영측점)은
+        표지판 글자에만 반영한다. BVE 안에서의 측점 맞춤은 route.csv의
+        ``$Include(파일:오프셋)`` 이 담당한다.
+        """
+        return self.state.start_station, self.state.end_station
 
     def prepare_directories(self):
         self.source_directory = os.path.join(self.base_source_directory, self.state.alignment_type)

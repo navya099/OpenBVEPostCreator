@@ -6,11 +6,11 @@ from model.grade.vipdata import VIPdata
 
 class C3DVIPDATABuilder(VIPDATABuilder):
     """CIVIL3D용 VIP데이터 빌더"""
-    def preprocess(self, data, brokenchain):
+    def preprocess(self, data):
         """전처리(CIVIL3D에서는 안함)"""
         return data
 
-    def build(self, data, brokenchain):
+    def build(self, data):
 
         df = pd.read_excel(data, header=0)
 
@@ -28,8 +28,6 @@ class C3DVIPDATABuilder(VIPDATABuilder):
             vradius = row['원곡선 반지름'] if pd.notna(row['원곡선 반지름']) else 0.0
             isverticalvurve = True if seg == '볼록형' or seg == '오목형' else False
 
-            # 파정 적용
-            vipsta += brokenchain
             if current_ip:  # 이전 IP 저장
                 vip_list.append(current_ip)
             current_ip = VIPdata(VIPNO=ip_counter)

@@ -7,19 +7,12 @@ import re
 
 import pandas as pd
 import pytest
-from PIL import Image, ImageFont
+from PIL import Image
 
 from common.generator_factory import GeneratorFactory
 from config import ALIGNMENT_TYPES, CURVE_PATHS, GRADE_PATHS, KM_PATHS, GeneratorPaths
 from controller.state import AppState
-
-# Windows 전용 폰트(c:/windows/fonts/...)가 없는 환경에서 대신 쓸 한글 폰트
-_FALLBACK_FONTS = [
-    '/usr/share/fonts/truetype/wqy/wqy-zenhei.ttc',
-    '/usr/share/fonts/truetype/nanum/NanumGothic.ttf',
-    'c:/windows/fonts/malgun.ttf',
-]
-FALLBACK_FONT = next((f for f in _FALLBACK_FONTS if os.path.exists(f)), None)
+from conftest import FALLBACK_FONT
 
 # 소스 CSV에서 생성 이미지 이름으로 치환되어야 하는 텍스처
 TEMPLATE_PLACEHOLDERS = {'R.png', 'km표.png', 'm표.png'} | {
@@ -31,19 +24,6 @@ pytestmark = [
     pytest.mark.skipif(FALLBACK_FONT is None, reason='한글 폰트 없음'),
     pytest.mark.skipif(not os.path.isdir(KM_PATHS.source_root), reason='assets 없음'),
 ]
-
-
-@pytest.fixture
-def fallback_font(monkeypatch):
-    original = ImageFont.truetype
-
-    def truetype(font, size=10, *args, **kwargs):
-        try:
-            return original(font, size, *args, **kwargs)
-        except OSError:
-            return original(FALLBACK_FONT, size)
-
-    monkeypatch.setattr(ImageFont, 'truetype', truetype)
 
 
 @pytest.fixture(scope='module')
