@@ -7,7 +7,8 @@
 
 분류 규칙 (SketchUp 에서 내보낸 메시 블록 단위):
 - 기초: 콘크리트 텍스처 블록, 그리고 기둥 아래끝 근처(0.4m 이내)에만 있는 블록(베이스 플레이트)
-- 기둥: 기둥 텍스처(Metal_Corrogated) 블록과, 그 외곽 안에 들어가는 텍스처 없는 블록(마감·캡)
+- 기둥: 기둥 텍스처(Metal_Corrogated) 블록과, 그 외곽 안에 들어가는 텍스처 없는 블록(마감·캡).
+  파일로 쓰지 않고 높이·지름만 뽑아 파라메트릭 기둥(infrastructure/parametric.py)으로 바꾼다.
 - 표지판: 나머지 전부. 다시 나눈다:
   - 표지면: 표지 텍스처(SP.png 등) 블록 + 높이 범위가 그 안에 드는 블록(알루미늄 판, 색 뒷면)
   - 반경판: R.png 블록 + 높이 범위가 그 안에 드는 블록
@@ -21,6 +22,7 @@
 import argparse
 import glob
 import json
+import math
 import os
 import sys
 import tempfile
@@ -261,7 +263,12 @@ def build_spec(entries):
         points[f'{name}.하단'] = pos
         points[f'{name}.상단'] = [pos[0], round(pos[1] + top, 4), pos[2]]
 
-    out = [{'이름': root_name, '부품': root_part.name, '부착': assembly.ROOT, '위치': [0, 0, 0]}]
+    if root_name == '기둥':
+        height, diameter = pole_size(root_part)
+        out = [{'이름': '기둥', '생성': '기둥', '높이': height, '지름': diameter,
+                '부착': assembly.ROOT, '위치': [0, 0, 0]}]
+    else:
+        out = [{'이름': root_name, '부품': root_part.name, '부착': assembly.ROOT, '위치': [0, 0, 0]}]
     add_points(root_name, root_part, root)
     order = ['기초', '표지면', '반경판', '뒷판', '부속']
     for name in sorted((n for n, _, _ in named if n != root_name), key=order.index):
@@ -277,8 +284,22 @@ def build_spec(entries):
     return {assembly.ROOT: root, '부품': out}
 
 
+def pole_size(part):
+    """기둥 부품 → (높이, 지름). 기둥은 파일 대신 infrastructure/parametric.py 로 만든다."""
+    verts = [v for local, _ in part.blocks for v in local]
+    height = round(max(v[1] for v in verts), 3)
+    # SketchUp 내보내기 오차(0.051 등)를 없애 5mm 단위로
+    diameter = round(round(2 * max(math.hypot(v[0], v[2]) for v in verts) / 0.005) * 0.005, 3)
+    return height, diameter
+
+
+def file_parts(parts):
+    """파일로 쓰는 부품 (기둥은 파라메트릭이라 제외)"""
+    return [p for p in parts if p.role != '기둥']
+
+
 def write_parts(directory, parts):
-    for part in parts:
+    for part in file_parts(parts):
         path = assembly.part_path(directory, part.name)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, 'w', encoding='utf-8') as f:
@@ -289,8 +310,14 @@ def verify(parts_directory, templates, specs):
     """실제 조립(infrastructure.assembly)한 결과와 원래 템플릿을 블록 단위로 비교"""
     worst = 0.0
     for name, (entries, blocks, sign_texture) in templates.items():
+        roles = classify(blocks)
+        pole_blocks = [b for i, b in enumerate(blocks) if roles.get(i) == '기둥']
+        blocks = [b for i, b in enumerate(blocks) if roles.get(i) != '기둥']
         assembled = []
         for placed in assembly.place(parts_directory, name, specs[name]):
+            if placed.name == '기둥':
+                _check_pole(name, pole_blocks, _blocks_of(placed.lines))
+                continue
             for b in _blocks_of(placed.lines):
                 tex = sign_texture if b.texture == assembly.SIGN_TEXTURE else b.texture
                 assembled.append((tex, b.vertices))
@@ -311,6 +338,19 @@ def verify(parts_directory, templates, specs):
             worst = max(worst, best[0])
             remaining.pop(best[1])
     return worst
+
+
+POLE_TOLERANCE = 0.005  # 파라메트릭 기둥은 면수가 달라 외곽이 조금 다를 수 있다
+
+
+def _check_pole(name, original, generated):
+    def box(blocks):
+        verts = [v for b in blocks for v in b.vertices]
+        return [(min(v[k] for v in verts), max(v[k] for v in verts)) for k in range(3)]
+    a, b = box(original), box(generated)
+    diff = max(abs(a[k][j] - b[k][j]) for k in range(3) for j in range(2))
+    if diff > POLE_TOLERANCE:
+        raise AssertionError(f'{name}: 생성한 기둥 외곽이 원래와 {diff * 1000:.1f}mm 다름 {a} / {b}')
 
 
 def _blocks_of(lines):
@@ -357,14 +397,18 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         write_parts(tmp, parts)
         worst = verify(tmp, templates, specs)
-    print(f'템플릿 {len(templates)}개 → 부품 {len(parts)}개 (조립 오차 최대 {worst * 1000:.2f}mm)')
+    print(f'템플릿 {len(templates)}개 → 부품 파일 {len(file_parts(parts))}개 + 파라메트릭 기둥 '
+          f'(조립 오차 최대 {worst * 1000:.2f}mm)')
     for part in parts:
-        print(f'  {part.name}: {len(part.blocks)}블록 {part.textures()} ← {", ".join(part.used_by)}')
+        if part.role == '기둥':
+            print(f'  (생성) 기둥 높이·지름 {pole_size(part)} ← {", ".join(part.used_by)}')
+        else:
+            print(f'  {part.name}: {len(part.blocks)}블록 {part.textures()} ← {", ".join(part.used_by)}')
     if not args.apply:
         return
     write_parts(args.directory, parts)
-    data = {'_설명': '템플릿 이름 → 설치점과 부품(이름, parts/ 아래 경로, 부착점, 부착점에서의 위치 [x, y, z]). '
-                   'infrastructure/assembly.py 참고'}
+    data = {'_설명': '템플릿 이름 → 설치점과 부품(이름, parts/ 아래 경로 또는 "생성": 파라메트릭 부품, 부착점, '
+                   '부착점에서의 위치 [x, y, z]). infrastructure/assembly.py 참고'}
     data.update(specs)
     with open(os.path.join(args.directory, assembly.ASSEMBLY_FILE), 'w', encoding='utf-8') as f:
         f.write(dump_assembly(data))

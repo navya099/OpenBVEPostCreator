@@ -4,7 +4,7 @@
 
     assembly.json          템플릿 이름 → 설치점과 부품 목록
     parts/기초/*.csv        콘크리트 기초, 베이스 플레이트
-    parts/기둥/*.csv        기둥
+    (기둥은 파일 없이 "생성": "기둥" + 높이·지름으로 코드 생성 — infrastructure/parametric.py)
     parts/표지판/*.csv      표지면, 반경판, 뒷판, 부속
 
 부품 CSV는 BVE CSV 메시 블록(CreateMeshBuilder …)을 부품 기준점이 원점인 좌표로 담는다.
@@ -19,7 +19,7 @@ assembly.json 한 템플릿::
     "SP_토공용": {
       "설치점": [-3.463, -1.33, 0.018],
       "부품": [
-        {"이름": "기둥", "부품": "기둥/기둥_1.88m", "부착": "설치점", "위치": [0, 0, 0]},
+        {"이름": "기둥", "생성": "기둥", "높이": 1.88, "지름": 0.06, "부착": "설치점", "위치": [0, 0, 0]},
         {"이름": "기초", "부품": "기초/베이스플레이트", "부착": "기둥.하단", "위치": [-0.002, 0.25, -0.001]},
         {"이름": "표지면", "부품": "표지판/표지면_토공_3", "부착": "기둥.상단", "위치": [0.0, -0.49, -0.046]},
         {"이름": "반경판", "부품": "표지판/반경판_교량·토공_1", "부착": "표지면.하단", "위치": [-0.006, 0.21, 0.001]}
@@ -28,13 +28,17 @@ assembly.json 한 템플릿::
 
 - ``부착``: ``설치점`` 또는 ``<앞에 나온 부품 이름>.<하단|상단>``. 부품 기준점 = 부착점 + ``위치``.
   그래서 기둥 높이를 바꾸면 기둥 상단에 붙은 표지면이, 표지면을 옮기면 표지면에 붙은 반경판·뒷판이 따라간다.
-- ``높이`` (선택): 부품을 세로로 늘이거나 줄여 그 높이로 만든다 (기둥 길이 조절 등).
+- ``생성``: 부품 파일 대신 코드로 만드는 파라메트릭 부품 (``infrastructure/parametric.py``).
+  기둥은 ``{"이름": "기둥", "생성": "기둥", "높이": 1.9, "지름": 0.05}`` (선택: ``면수``, ``텍스처``).
+- ``높이`` (선택, 부품 파일): 부품을 세로로 늘이거나 줄여 그 높이로 만든다.
 - 표지면 텍스처는 부품에 ``표지.png`` 로 적어 두고, 조립할 때 템플릿의 주요점 이름(SP_토공용 → ``SP.png``)으로
   바꾼다. 그 뒤의 텍스처 치환(``SP.png`` → ``IP3_SP.png`` 등)은 일반 템플릿과 같다.
 """
 import json
 import os
 from dataclasses import dataclass
+
+from infrastructure import parametric
 
 ASSEMBLY_FILE = 'assembly.json'
 PARTS_DIR = 'parts'
@@ -90,12 +94,17 @@ def place(source_directory: str, template_name: str, spec: dict | None = None) -
             raise ValueError(f'{template_name}: 부품 이름 "{name}" 이 겹칩니다')
         attach = _attach_point(template_name, entry['부착'], root, placed)
         origin = tuple(a + d for a, d in zip(attach, entry['위치']))
-        lines = read_lines(part_path(source_directory, entry['부품']))
-        height = part_height(lines)
-        scale_y = entry['높이'] / height if entry.get('높이') and height else 1.0
+        if '생성' in entry:  # 파라메트릭 부품: 높이 등 치수로 메시를 만든다
+            lines = parametric.generate(entry)
+            height = part_height(lines)
+            scale_y = 1.0
+        else:
+            lines = read_lines(part_path(source_directory, entry['부품']))
+            height = part_height(lines)
+            scale_y = entry['높이'] / height if entry.get('높이') and height else 1.0
         top = height * scale_y
         placed[name] = PlacedPart(
-            name=name, part=entry['부품'], origin=origin, scale_y=scale_y,
+            name=name, part=entry.get('부품') or f"생성:{entry['생성']}", origin=origin, scale_y=scale_y,
             points={'하단': origin, '상단': (origin[0], origin[1] + top, origin[2])},
             lines=transform_lines(lines, origin, scale_y))
     return list(placed.values())
