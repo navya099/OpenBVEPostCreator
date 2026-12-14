@@ -215,3 +215,26 @@ def test_station_plate_text_fits(station, squeezed):
         assert (x1 - x0 < natural - 1) == squeezed
     finally:
         doc.close()
+
+
+@pytest.mark.parametrize('incoming, part, ends, radius', [
+    # 구간 평균 방식 (호남고속 1075): 첫/마지막 계단이 일부만 진행 → 첫·마지막 측점 그대로
+    (0.0, [(1075.0, 0.00023), (1100.0, 0.00117), (1125.0, 0.00211), (1425.0, 0.0143), (1450.0, 0.015)],
+     (1075.0, 1450.0), 25000),
+    # 점 샘플 방식 (호남고속 153825): 첫 계단이 이미 한 계단 진행 → BVC 는 한 계단 앞
+    (-0.025, [(153825.0, -0.024), (153850.0, -0.023), (153875.0, -0.022), (154175.0, -0.010), (154200.0, -0.009)],
+     (153800.0, 154200.0), 25000),
+    # 점 샘플 + 진출 기울기가 계단 중간 (호남고속 179700: 12.5‰)
+    (0.0105, [(179700.0, 0.0095), (179725.0, 0.0085), (179750.0, 0.0075), (179975.0, -0.0015), (180000.0, -0.002)],
+     (179675.0, 179987.5), 25000),
+    # 첫 계단이 한 계단 넘게 뛴 구간(급변 섞임)은 그대로 둔다
+    (-0.002, [(182250.0, -0.014), (182275.0, -0.015), (182300.0, -0.016), (182350.0, -0.018)],
+     (182250.0, 182350.0), None),
+])
+def test_vertical_curve_ends(incoming, part, ends, radius):
+    from gradepost.bve_vipdata_builder import BVEVIPDATABuilder
+    assert BVEVIPDATABuilder.curve_ends(part, incoming) == pytest.approx(ends)
+    if radius:
+        vip = BVEVIPDATABuilder._vipdata(1, part, incoming)
+        assert vip.vradius == pytest.approx(radius)
+        assert vip.VIP_STA == pytest.approx(sum(ends) / 2)
