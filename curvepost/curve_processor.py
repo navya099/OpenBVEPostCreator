@@ -5,6 +5,9 @@ from curvepost.curve_util import cal_speed
 from curvepost.curveline.curveline import CurveLineProcessor
 from curvepost.curveline.object_factory import CurveObjectFactory
 
+# 노선 종류별로 곡선표를 설치하지 않는 구조물
+NO_CURVE_POST_STRUCTURES = {'일반철도': ('터널',)}
+
 
 class CurveProcessor:
     def __init__(self, source_directory, work_directory, target_directory, al_type, offset, start_idx, log):
@@ -19,6 +22,10 @@ class CurveProcessor:
         self.filter = CurveDataFilter(log)
         self.processor = CurveLineProcessor(source_directory, work_directory, al_type, log)
         self.factory = CurveObjectFactory(offset)
+
+    def installs_in(self, structure) -> bool:
+        """구조물 구간에 곡선표를 설치하는지 (일반철도는 터널 구간에 곡선표를 두지 않는다)"""
+        return structure not in NO_CURVE_POST_STRUCTURES.get(self.al_type, ())
 
     def build(self, start, end, ipdatas, structure_processor, brokenchain=0.0):
         """곡선표 오브젝트 생성
@@ -35,6 +42,9 @@ class CurveProcessor:
             for curvetype, station in lines:
                 label_station = station + brokenchain
                 structure = structure_processor.define_bridge_tunnel_at_station(label_station)
+                if not self.installs_in(structure):
+                    self.log(f"IP{ip.IPNO} {curvetype}: {self.al_type}는 {structure} 구간에 곡선표를 설치하지 않습니다.")
+                    continue
                 station_text = format_station_km(label_station)
                 img_f_name = f'IP{ip.IPNO}_{curvetype}'
                 openfile_name = f'{curvetype}_{structure}용'

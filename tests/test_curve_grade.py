@@ -106,3 +106,32 @@ def test_station_plate_only_for_semi_and_high_speed(alignment, draws_plate, monk
     assert len(drawn) == (4 if draws_plate else 0)
     assert radius_plates == ['IP1_SP', 'IP1_PS']  # 반경 표지는 노선 종류와 무관하게 시·종점에만
     assert (proc.trainline.trainprocessor is not None) == draws_plate
+
+
+@pytest.mark.parametrize('alignment, expected', [
+    ('일반철도', ['IP1_SP-토공', 'IP1_PS-토공']),                       # 터널 구간(IP2) 건너뜀
+    ('고속철도', ['IP1_SP-토공', 'IP1_PS-토공', 'IP2_BC-터널', 'IP2_EC-터널']),
+])
+def test_normal_line_has_no_curve_post_in_tunnel(alignment, expected, tmp_path):
+    from curvepost.curve_processor import CurveProcessor
+    from model.curve.ipdata import IPdata
+
+    class Structures:
+        def define_bridge_tunnel_at_station(self, sta):
+            return '터널' if 1500 <= sta <= 2100 else '토공'
+
+    logs = []
+    proc = CurveProcessor(str(tmp_path), str(tmp_path), 'x/Object/c', alignment,
+                          {'토공': (3.3, 0), '교량': (3.0, 0), '터널': (4.5, 0)}, 10, logs.append)
+    proc.processor.process = lambda *a: None
+    ips = [IPdata(IPNO=1, radius=600), IPdata(IPNO=2, radius=700)]
+    # IP1: 토공 구간 SP/PS, IP2: 터널 구간 BC/EC
+    lines = {1: [['SP', 1000], ['PS', 1400]], 2: [['BC', 1600], ['EC', 1900]]}
+    proc.filter.filter = lambda ipdatas, s, e: [(ip, lines[ip.IPNO]) for ip in ipdatas]
+
+    objs = proc.build(0, 3000, ips, Structures())
+    assert [f'{o.filename}-{o.structure}' for o in objs] == expected
+    # 인덱스는 건너뛴 오브젝트 없이 연속
+    assert [o.object_index for o in objs] == list(range(10, 10 + len(expected)))
+    if alignment == '일반철도':
+        assert any('터널 구간에 곡선표를 설치하지 않습니다' in m for m in logs)

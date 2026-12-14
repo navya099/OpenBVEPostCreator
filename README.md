@@ -48,6 +48,8 @@ tests/                  pytest
 ## 에셋 메모
 
 - 일반철도 곡선표는 완화곡선 시·종점(SP, PS)에만 설치한다. `PC_*.csv`, `CP_*.csv` 는 의도적으로 빈 오브젝트다.
+- 일반철도 곡선표는 터널 구간에 설치하지 않는다 (`curvepost/curve_processor.py` 의 `NO_CURVE_POST_STRUCTURES`).
+  시·종점은 같은 메시이며 종점 CSV는 시점 CSV 끝에 `RotateALL 180` + `TranslateALL -6` 을 붙인 것이다.
 - 일반철도 곡선표 오브젝트는 고정 텍스처 `curve.png` 와 반경 이미지(`R.png` → `곡선표.dxf` 로 생성)만 쓴다.
   측점 표지판 AI 템플릿은 준고속·고속철도만 사용한다 (`SP.png` 등으로 변환해 텍스처로 씀).
 - 준고속철도 곡선표 오브젝트는 하나의 기둥에 고속철도용 모델과 일반철도용 모델이 함께 있다.
