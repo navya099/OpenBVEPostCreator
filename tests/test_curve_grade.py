@@ -1,3 +1,4 @@
+import os
 import pytest
 
 from curvepost.bve_curvedata_builder import BVECURVEDATABuilder
@@ -136,3 +137,40 @@ def test_normal_line_has_no_curve_post_in_tunnel(alignment, expected, tmp_path):
     assert [o.object_index for o in objs] == list(range(10, 10 + len(expected)))
     if alignment == '일반철도':
         assert any('터널 구간에 곡선표를 설치하지 않습니다' in m for m in logs)
+
+
+def test_cant_units():
+    from curvepost.curve_util import cant_to_mm, format_cant
+    assert cant_to_mm(0.14) == 140      # 곡선 정보 파일: m
+    assert cant_to_mm(-0.028) == 28
+    assert cant_to_mm(140) == 140       # 노선 파일처럼 mm로 적힌 값
+    assert cant_to_mm(0) == 0
+    assert format_cant(27.9) == '28' and format_cant(0) == '0'
+
+
+def test_bve_curve_builder_cant_in_mm():
+    from curvepost.bve_curvedata_builder import BVECURVEDATABuilder
+    section = [(300.0, 0, 0), (325.0, 2256.63, 0.028), (350.0, 1502, 0.056), (375.0, 800, 0.14),
+               (400.0, 800, 0.14), (425.0, 1502, 0.056), (450.0, 0, 0)]
+    ips = BVECURVEDATABuilder().build([section])
+    assert [ip.cant for ip in ips] == [140]
+
+
+@pytest.mark.parametrize('alignment', ['준고속철도', '고속철도'])
+@pytest.mark.parametrize('curvetype, cant, expected', [('PC', '140', '140'), ('EC', '0', '0'), ('SP', '95', None)])
+def test_station_plate_cant_text(alignment, curvetype, cant, expected):
+    """AI 템플릿의 고정 'C : 150' 대신 실제 캔트를 쓴다 (캔트 없는 SP/PS 템플릿은 그대로)"""
+    from config import CURVE_PATHS
+    from curvepost.train.post_data import TrainPostData
+    from curvepost.train.train_processor import TrainProcessor
+    tp = TrainProcessor(os.path.join(CURVE_PATHS.source_root, alignment), '.')
+    doc = tp.process(TrainPostData(curvetype, '12.345', cant, 'x'))
+    try:
+        words = [w[4] for w in doc[0].get_text('words')]
+    finally:
+        doc.close()
+    assert '150' not in words or expected == '150'
+    if expected is None:
+        assert 'C' not in words
+    else:
+        assert expected in words and 'C' in words

@@ -1,4 +1,5 @@
 from curvepost.curveline.output_service import CurveOutputService
+from curvepost.curve_util import format_cant
 from curvepost.spiral_processor import SpiralProcessor
 from curvepost.train.output_manager import TrainOutputManager
 from curvepost.train.post_data import TrainPostData
@@ -26,14 +27,14 @@ class TrainLineProcessorWrapper:
     def process(self, ip, design_type, sign_type, station_text, img_f_name, openfile_name, structure):
         """design_type: 템플릿을 고른 주요점, sign_type: 표지판(AI 템플릿)에 표시할 주요점"""
         if self.station_plate:
-            self._draw_station_plate(sign_type, station_text, img_f_name)
+            self._draw_station_plate(sign_type, station_text, format_cant(ip.cant), img_f_name)
         if design_type in RADIUS_PLATE_TYPES:
             self.spiral_processor.process(ip.radius, img_f_name, structure)
         return CurveOutputService.copy_and_export(self.source_directory, self.work_directory,
                                                   openfile_name, img_f_name, design_type, ip.radius)
 
-    def _draw_station_plate(self, curvetype, station_text, img_f_name):
-        tpd = TrainPostData(curvetype=curvetype, station=station_text, cant='0', filename=img_f_name)
+    def _draw_station_plate(self, curvetype, station_text, cant_text, img_f_name):
+        tpd = TrainPostData(curvetype=curvetype, station=station_text, cant=cant_text, filename=img_f_name)
         doc = self.trainprocessor.process(tpd)
         try:
             TrainOutputManager.export_png(doc, img_f_name, self.work_directory)

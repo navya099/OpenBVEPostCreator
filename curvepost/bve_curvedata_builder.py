@@ -1,6 +1,6 @@
 from common.file_io import try_read_file
 from curvepost.base_builder import CurveDATABuilder
-from curvepost.curve_util import CurveDirection
+from curvepost.curve_util import CurveDirection, cant_to_mm
 
 from model.curve.ipdata import IPdata
 
@@ -82,7 +82,7 @@ class BVECURVEDATABuilder(CurveDATABuilder):
                     curvetype=curvetype,
                     curve_direction=direction,
                     radius=abs(selected_radius),
-                    cant=abs(selected_cant),
+                    cant=cant_to_mm(selected_cant),
                     BC_STA=bc_sta,
                     EC_STA=ec_sta
                 )
@@ -98,7 +98,7 @@ class BVECURVEDATABuilder(CurveDATABuilder):
                     curvetype=curvetype,
                     curve_direction=direction,
                     radius=abs(selected_radius),
-                    cant=abs(selected_cant),
+                    cant=cant_to_mm(selected_cant),
                     SP_STA=sp_sta,
                     PC_STA=pc_sta,
                     CP_STA=cp_sta,

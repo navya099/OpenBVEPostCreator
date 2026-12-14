@@ -4,6 +4,11 @@ from infrastructure.filemanager import FileSystemService
 from curvepost.train.post_data import TrainPostData
 from curvepost.train.text_layout_service import TextLayoutService
 
+# 원곡선 구간(PC/CP/BC/EC) AI 템플릿에 캔트 자리 표시로 들어 있는 고정 글자 ('C : 150')
+CANT_PLACEHOLDER = '150'
+TEXT_SIZE = 160.15
+WHITE = (1, 1, 1)
+
 
 class TrainProcessor:
     """일반철도, 준고속철도, 고속철도용"""
@@ -19,6 +24,18 @@ class TrainProcessor:
 
         for page in doc:
             page.insert_text((x_pt, y_pt), post_data.station,
-                             fontname="helvetica", fontsize=160.15, color=(1,1,1))
+                             fontname="helvetica", fontsize=TEXT_SIZE, color=WHITE)
+            self._write_cant(page, post_data.cant)
 
         return doc  # 저장은 OutputManager에서 담당
+
+    @staticmethod
+    def _write_cant(page, cant: str):
+        """템플릿의 고정 캔트 글자(150)를 지우고 실제 캔트(mm)를 같은 기준선에 쓴다"""
+        span = next((sp for b in page.get_text('dict')['blocks'] for ln in b.get('lines', ())
+                     for sp in ln['spans'] if sp['text'].strip() == CANT_PLACEHOLDER), None)
+        if span is None:
+            return  # 완화곡선 시·종점(SP/PS) 템플릿에는 캔트 표기가 없다
+        page.add_redact_annot(fitz.Rect(span['bbox']), fill=False)  # 글자만 지우고 배경은 그대로
+        page.apply_redactions(images=fitz.PDF_REDACT_IMAGE_NONE, graphics=fitz.PDF_REDACT_LINE_ART_NONE)
+        page.insert_text(span['origin'], cant, fontname="helvetica", fontsize=span['size'], color=WHITE)

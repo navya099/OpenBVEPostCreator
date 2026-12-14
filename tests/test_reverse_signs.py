@@ -77,7 +77,7 @@ def test_reverse_train_plate_and_template(monkeypatch, tmp_path):
     w = TrainLineProcessorWrapper(str(tmp_path), str(tmp_path))
     w.process(IPdata(IPNO=1, radius=600), 'PC', 'CP', '1.000', 'IP1_CP', 'PC_토공용', '토공')
     w.process(IPdata(IPNO=1, radius=600), 'SP', 'PS', '1.100', 'IP1_PS', 'SP_토공용', '토공')
-    assert drawn == [('CP', '1.000', 'IP1_CP'), ('PS', '1.100', 'IP1_PS')]   # 표지는 운영 주요점
+    assert drawn == [('CP', '1.000', '0', 'IP1_CP'), ('PS', '1.100', '0', 'IP1_PS')]   # 표지는 운영 주요점
     assert exported == [('PC_토공용', 'IP1_CP', 'PC'), ('SP_토공용', 'IP1_PS', 'SP')]  # 텍스처 치환은 템플릿 기준
     assert radius == ['IP1_PS']
 
