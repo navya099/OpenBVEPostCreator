@@ -1,5 +1,6 @@
 import os
 
+from common.stationmanager import StationMapper
 from config import GeneratorPaths
 from infrastructure.filemanager import FileSystemService
 from infrastructure.structuresystem import StructureProcessor
@@ -26,7 +27,13 @@ class BaseObjectGenerator:
 
     @property
     def brokenchain(self) -> float:
-        return self.state.effective_brokenchain
+        """적용할 파정 값. 역방향은 '역방향 시작 측점'이 운영측점을 정하므로 파정을 쓰지 않는다."""
+        return 0.0 if self.state.is_reverse else self.state.effective_brokenchain
+
+    def station_mapper(self) -> StationMapper:
+        """설계측점 → 표지판(운영) 측점·주요점 변환기"""
+        return StationMapper(brokenchain=self.brokenchain, is_reverse=self.state.is_reverse,
+                             forward_end=self.end_sta, reverse_start=self.state.reverse_start)
 
     # ── 템플릿 메서드 ─────────────────────────────────────────────
     def generate(self):

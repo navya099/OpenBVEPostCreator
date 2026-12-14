@@ -42,16 +42,17 @@ def test_curve_flag():
 
 
 def test_grade_preprocess_and_build():
-    rows = [['0', '0.002'], ['10', '0.002'], ['20', '0.004'], ['200', '-0.003'], ['210', '-0.001'],
+    rows = [['0', '0.002'], ['10', '0.002'], ['20', '-0.004'], ['200', '-0.003'], ['210', '-0.001'],
             ['220', '0.001']]
     lines = VIPPreprocessor.remove_duplicate_pitch(rows)
     sections = VIPPreprocessor.create_sections(lines)
-    assert sections == [[(0.0, 0.002), (20.0, 0.004)], [(200.0, -0.003), (210.0, -0.001), (220.0, 0.001)]]
+    assert sections == [[(0.0, 0.002), (20.0, -0.004)], [(200.0, -0.003), (210.0, -0.001), (220.0, 0.001)]]
     vips = BVEVIPDATABuilder().build(sections)
     assert [v.isvcurve for v in vips] == [False, True]
     v = vips[1]
     assert (v.BVC_STA, v.VIP_STA, v.EVC_STA, v.seg) == (200, 210, 220, '오목형')
-    assert v.vradius == pytest.approx(20 / 0.004)
+    assert (v.prev_slope, v.next_slope) == (-0.004, 0.001)  # 진입 = 직전 구간 마지막 기울기
+    assert v.vradius == pytest.approx(20 / 0.005)
     assert get_vcurve_lines(vips[0]) == [['VIP', 10.0]]
     assert format_grade(-0.0125) == '-12.5' and format_grade(0.003) == '3'
 
@@ -101,7 +102,7 @@ def test_station_plate_only_for_semi_and_high_speed(alignment, draws_plate, monk
     proc = CurveLineProcessor(str(tmp_path), str(tmp_path), alignment, print)
     ip = IPdata(IPNO=1, radius=600)
     for curvetype in ['SP', 'PC', 'CP', 'PS']:
-        proc.process(ip, curvetype, '1.000', f'IP1_{curvetype}', f'{curvetype}_토공용', '토공', 80)
+        proc.process(ip, curvetype, curvetype, '1.000', f'IP1_{curvetype}', f'{curvetype}_토공용', '토공', 80)
 
     assert len(drawn) == (4 if draws_plate else 0)
     assert radius_plates == ['IP1_SP', 'IP1_PS']  # 반경 표지는 노선 종류와 무관하게 시·종점에만

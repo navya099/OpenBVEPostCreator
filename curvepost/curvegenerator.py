@@ -15,8 +15,6 @@ class CurveGenerator(BaseObjectGenerator):
 
     def build(self):
         info_path = self.state.info_path
-        if self.state.is_reverse:
-            self.log(f"{self.NAME}는 아직 역방향을 지원하지 않아 정방향으로 생성합니다.")
         # 전략 선택
         builder = CurvePreprocessor.get_builder(info_path)
 
@@ -29,7 +27,7 @@ class CurveGenerator(BaseObjectGenerator):
                                    self.state.target_directory, self.state.alignment_type, self.state.offset,
                                    self.state.start_index, self.log)
         return processor.build(self.start_sta, self.end_sta, ipdatas, self.structure_processor,
-                               brokenchain=self.brokenchain)
+                               stations=self.station_mapper())
 
     def output_files(self, objectdatas):
         output_manager = self.create_output_manager(CURVEOutputManager)

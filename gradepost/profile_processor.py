@@ -8,6 +8,7 @@ from infrastructure.structuresystem import StructureProcessor
 from model.grade.vip_object_data import VIPObjectDATA
 from model.grade.vipdata import VIPdata
 from common.common_utils import format_station_km
+from common.stationmanager import StationMapper
 import os
 
 from common.bve_syntax import object_folder_from
@@ -31,19 +32,19 @@ class ProfileProcessor:
         self.start_idx = start_idx
         self.log = log
 
-    def build(self, start: float, end: float,vipdats: list[VIPdata], structure_processor: StructureProcessor,
-              brokenchain: float = 0.0) -> list[VIPObjectDATA]:
+    def build(self, start: float, end: float, vipdats: list[VIPdata], structure_processor: StructureProcessor,
+              stations: StationMapper = StationMapper()) -> list[VIPObjectDATA]:
         """주어진 구간 정보를 처리하여 이미지 및 CSV 생성
         Arguments:
-            start: 시작 측점
-            end: 끝 측점
-            vipdats: vip데이터 리스트
+            start: 시작 측점 (설계)
+            end: 끝 측점 (설계)
+            vipdats: vip데이터 리스트 (설계측점 순)
             structure_processor: 구조물 프로세서
-            brokenchain: 파정 값. 위치는 설계측점 그대로, 표지판 글자와 구조물 판정은 운영측점(설계 + 파정)
+            stations: 설계 → 표지판(운영) 변환. 위치는 설계측점 그대로, 표지판 내용(측점 글자, BVC/EVC 이름,
+                기울기 부호, 구배거리 방향)은 운영 방향 기준. 템플릿 CSV는 설계 기준 주요점으로 고른다.
         Returns:
             objects: 오브젝트 데이터
             """
-        # 이미지 저장
         object_index = self.start_idx
         objects = []
         object_folder = object_folder_from(self.target_directory)
@@ -57,30 +58,30 @@ class ProfileProcessor:
             if not lines:
                 continue
 
-            # 일반철도 구배표용 구배거리
-            if i < len(vipdats) - 1:
-                current_distance = vipdats[i + 1].VIP_STA - vip.VIP_STA
-            else:
-                current_distance = 0  # 기본값 (에러 방지)
+            # 운영 방향 기울기 (진입, 진출)
+            prev_slope, next_slope = stations.slopes(vip.prev_slope, vip.next_slope)
+            # 일반철도 기울기표용 구배거리: 운영 방향으로 다음 VIP까지 (역방향이면 설계상 이전 VIP)
+            current_distance = self._distance_to_next_vip(vipdats, i, stations.is_reverse)
 
-            for key, value in lines:
-                current_sta = value
-                current_structure = structure_processor.define_bridge_tunnel_at_station(current_sta + brokenchain)
-                if key == 'VIP':#vip만 별도처리
-                    self.process_vertical(vip, current_distance, key, current_structure)
-                self.process_verticulcurve(vip, key, value + brokenchain)
+            for design_key, value in lines:
+                key = stations.vip_type(design_key)
+                current_structure = structure_processor.define_bridge_tunnel_at_station(
+                    stations.structure_station(value))
+                if key == 'VIP':  # vip만 별도처리
+                    self.process_vertical(vip, current_distance, key, current_structure, next_slope)
+                self.process_verticulcurve(vip, key, stations.label(value), prev_slope, next_slope)
 
                 img_f_name = f'VIP{vip.VIPNO}_{key}'
-                openfile_name = f'{key}_{current_structure}용'
+                openfile_name = f'{design_key}_{current_structure}용'
                 CSVManager.copy_and_export_csv(
                     open_filename=openfile_name,
                     output_filename=img_f_name,
                     source_directory=self.source_directory,
                     work_directory=self.work_directory,
                     replacements={
-                        f'LoadTexture, {key}.png,': f'LoadTexture, {img_f_name}.png,',
+                        f'LoadTexture, {design_key}.png,': f'LoadTexture, {img_f_name}.png,',
                         # 일반/준고속/도시철도 VIP 오브젝트의 기울기표 텍스처 (process_vertical에서 생성)
-                        f'LoadTexture, {key}_기울기표.png,': f'LoadTexture, {img_f_name}_기울기표.png,',
+                        f'LoadTexture, {design_key}_기울기표.png,': f'LoadTexture, {img_f_name}_기울기표.png,',
                     }
                     )
 
@@ -101,13 +102,22 @@ class ProfileProcessor:
 
         return objects
 
-    def process_vertical(self, vip: VIPdata, current_distance: float, pitchtype: str, structure: str):
+    @staticmethod
+    def _distance_to_next_vip(vipdats: list[VIPdata], i: int, reverse: bool) -> float:
+        """운영 방향으로 다음 VIP까지의 거리 (없으면 0)"""
+        if reverse:
+            return vipdats[i].VIP_STA - vipdats[i - 1].VIP_STA if i > 0 else 0
+        return vipdats[i + 1].VIP_STA - vipdats[i].VIP_STA if i < len(vipdats) - 1 else 0
+
+    def process_vertical(self, vip: VIPdata, current_distance: float, pitchtype: str, structure: str,
+                         current_grade: float):
         """종곡선 없는 일간구간 처리용 메서드
         Arguments:
             vip: VIP객체
-            current_distance: 현재 VIP에서 다음 VIP까지의 거리
+            current_distance: 운영 방향으로 다음 VIP까지의 거리
             pitchtype: VIP타입(BVC,VIP,EVC)
             structure: 구조물
+            current_grade: 운영 방향 VIP 이후 기울기
         """
 
         if self.al_type == '고속철도':
@@ -118,7 +128,6 @@ class ProfileProcessor:
 
         filename = 'BVC-수정됨.dxf'
 
-        current_grade = vip.next_slope
         img_text2 = format_grade(current_grade)  # 기울기표 구배문자
         img_text3 = f'{int(current_distance)}'  # 기울기표 거리문자
         img_f_name2 = f'VIP{vip.VIPNO}_{pitchtype}_기울기표'  # 기울기표 파일명
@@ -134,23 +143,23 @@ class ProfileProcessor:
         else:
             grade_post_generator.create_grade_post(img_text2, img_text3, img_f_name2, (0, 0, 0), '좌')
 
-    def process_verticulcurve(self, vipdata: VIPdata, viptype: str, current_sta: float):
+    def process_verticulcurve(self, vipdata: VIPdata, viptype: str, current_sta: float,
+                              prev_slope: float, next_slope: float):
         """종곡선구간 처리용 메서드
         Arguments:
             vipdata: VIP객체
-            viptype: VIP타입(BVC,VIP,EVC)
-            current_sta: 현제 구간 측점
+            viptype: 표지판 VIP타입(BVC,VIP,EVC) — 운영 방향 기준
+            current_sta: 표지판에 적을 측점 (운영측점)
+            prev_slope, next_slope: 운영 방향 진입/진출 기울기
         """
         if self.al_type in ['일반철도', '도시철도']:
             #일반철도 도시철도는 종곡선 X
             return
         converter = DXF2IMG()
         if viptype == 'BVC':
-            grade_text = format_grade(vipdata.prev_slope)
-        elif viptype == 'VIP':
-            grade_text = format_grade(vipdata.next_slope)
-        elif viptype == 'EVC':
-            grade_text = format_grade(vipdata.next_slope)
+            grade_text = format_grade(prev_slope)
+        elif viptype in ('VIP', 'EVC'):
+            grade_text = format_grade(next_slope)
         else:
             grade_text = ''
 

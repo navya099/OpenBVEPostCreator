@@ -1,5 +1,6 @@
 from common.bve_syntax import object_folder_from
 from common.common_utils import format_station_km
+from common.stationmanager import StationMapper
 from curvepost.curve_data_filter import CurveDataFilter
 from curvepost.curve_util import cal_speed
 from curvepost.curveline.curveline import CurveLineProcessor
@@ -27,11 +28,12 @@ class CurveProcessor:
         """구조물 구간에 곡선표를 설치하는지 (일반철도는 터널 구간에 곡선표를 두지 않는다)"""
         return structure not in NO_CURVE_POST_STRUCTURES.get(self.al_type, ())
 
-    def build(self, start, end, ipdatas, structure_processor, brokenchain=0.0):
+    def build(self, start, end, ipdatas, structure_processor, stations: StationMapper = StationMapper()):
         """곡선표 오브젝트 생성
 
         start/end/IP 측점은 설계측점. 위치는 설계측점 그대로 쓰고,
-        표지판 글자와 구조물 판정은 운영측점(설계 + 파정)으로 한다.
+        표지판 내용(측점 글자, 주요점 이름)은 stations 로 운영 기준으로 바꾼다.
+        오브젝트 형상(템플릿 CSV)은 그 자리에 서는 표지이므로 설계 기준 주요점으로 고른다.
         """
         object_index = self.start_idx
         objects = []
@@ -39,20 +41,21 @@ class CurveProcessor:
 
         valid_ips = self.filter.filter(ipdatas, start, end)
         for ip, lines in valid_ips:
-            for curvetype, station in lines:
-                label_station = station + brokenchain
-                structure = structure_processor.define_bridge_tunnel_at_station(label_station)
+            for design_type, station in lines:
+                sign_type = stations.curve_type(design_type)
+                structure = structure_processor.define_bridge_tunnel_at_station(stations.structure_station(station))
                 if not self.installs_in(structure):
-                    self.log(f"IP{ip.IPNO} {curvetype}: {self.al_type}는 {structure} 구간에 곡선표를 설치하지 않습니다.")
+                    self.log(f"IP{ip.IPNO} {sign_type}: {self.al_type}는 {structure} 구간에 곡선표를 설치하지 않습니다.")
                     continue
-                station_text = format_station_km(label_station)
-                img_f_name = f'IP{ip.IPNO}_{curvetype}'
-                openfile_name = f'{curvetype}_{structure}용'
+                station_text = format_station_km(stations.label(station))
+                img_f_name = f'IP{ip.IPNO}_{sign_type}'
+                openfile_name = f'{design_type}_{structure}용'
                 speed = int(cal_speed(ip.radius))
 
-                self.processor.process(ip, curvetype, station_text, img_f_name, openfile_name, structure, speed)
+                self.processor.process(ip, design_type, sign_type, station_text, img_f_name, openfile_name,
+                                       structure, speed)
 
-                csvobject = self.factory.create(ip, curvetype, structure, station, object_index,
+                csvobject = self.factory.create(ip, sign_type, structure, station, object_index,
                                                 img_f_name, object_folder, speed)
                 objects.append(csvobject)
                 object_index += 1

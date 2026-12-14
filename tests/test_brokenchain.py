@@ -126,6 +126,7 @@ def test_reverse_matches_seohae_sample(gonggu, tmp_path, fallback_font):
 
 def test_curve_sign_position_design_text_operational(tmp_path):
     from curvepost.curve_processor import CurveProcessor
+    from common.stationmanager import StationMapper
     from model.curve.ipdata import IPdata
 
     class Structures:
@@ -135,11 +136,11 @@ def test_curve_sign_position_design_text_operational(tmp_path):
 
     seen, texts, positions = [], [], []
     proc = CurveProcessor(str(tmp_path), str(tmp_path), 'x/Object/c', '일반철도', OFFSET, 1, lambda m: None)
-    proc.processor.process = lambda ip, ct, text, *a: texts.append(text)
+    proc.processor.process = lambda ip, design_type, sign_type, text, *a: texts.append(text)
     proc.factory.create = lambda ip, ct, struc, station, *a: positions.append(station)
 
     ip = IPdata(IPNO=1, curvetype='원곡선', radius=800, BC_STA=123500, EC_STA=123700)
-    proc.build(123000, 124000, [ip], Structures(), brokenchain=-19345.34)
+    proc.build(123000, 124000, [ip], Structures(), stations=StationMapper(brokenchain=-19345.34))
     assert positions == [123500, 123700]                 # 위치: 설계측점
     assert texts == ['104.155', '104.355']                # 글자: 운영측점(km)
     assert seen == pytest.approx([104154.66, 104354.66])  # 구조물 판정: 운영측점

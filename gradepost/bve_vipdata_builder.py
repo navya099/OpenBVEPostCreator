@@ -38,12 +38,17 @@ class BVEVIPDATABuilder(VIPDATABuilder):
         """
         vipdatas: list[VIPdata] = []
         i = 1
+        incoming = None  # 직전 구간의 마지막 기울기 = 이 구간에 들어오는 기울기
         for section in data:
             if not section:
                 continue
             # BVC, EVC 추출
-            bvc_staion, prev_pitch = section[0]
+            # BVE pitch는 종곡선을 계단식 기울기로 나눠 적으므로 구간 첫 값은 이미 종곡선 안의 기울기다.
+            # 진입 기울기는 직전 구간의 마지막 기울기(첫 구간이면 첫 값), 진출 기울기는 구간 마지막 값이다.
+            bvc_staion, first_pitch = section[0]
             evc_staion, next_pitch = section[-1]
+            prev_pitch = first_pitch if incoming is None else incoming
+            incoming = next_pitch
             vip_staion = (evc_staion + bvc_staion) / 2
 
             # 종곡선 제원 계산

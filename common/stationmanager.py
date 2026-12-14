@@ -1,3 +1,5 @@
+from dataclasses import dataclass
+
 class StationManager:
     """측점 관리 클래스"""
     @staticmethod
@@ -72,3 +74,46 @@ class StationManager:
 
         return formatted_distance
 
+
+
+# 역방향에서 운영 방향으로 볼 때 바뀌는 주요점 이름 (시점 ↔ 종점)
+REVERSE_CURVE_TYPES = {'SP': 'PS', 'PS': 'SP', 'PC': 'CP', 'CP': 'PC', 'BC': 'EC', 'EC': 'BC'}
+REVERSE_VIP_TYPES = {'BVC': 'EVC', 'EVC': 'BVC', 'VIP': 'VIP'}
+
+
+@dataclass(frozen=True)
+class StationMapper:
+    """설계측점 → 표지판(운영) 측점·주요점 이름 변환
+
+    - 오브젝트 위치는 항상 설계측점이다. 이 클래스는 표지판에 적히는 값만 바꾼다.
+    - 정방향: 운영측점 = 설계 + 파정, 주요점·기울기 그대로
+    - 역방향: 운영측점 = 역방향 시작 측점 + 설계 끝 - 설계 (파정 미사용),
+      운영 방향으로 보면 시점·종점이 뒤바뀌고(SP↔PS, PC↔CP, BC↔EC, BVC↔EVC) 기울기 부호가 반대다.
+    """
+    brokenchain: float = 0.0
+    is_reverse: bool = False
+    forward_end: float = 0.0
+    reverse_start: float = 0.0
+
+    def label(self, design_sta: float) -> float:
+        """표지판에 적히는 측점 (운영측점)"""
+        if self.is_reverse:
+            return StationManager.to_reverse_station(self.forward_end, self.reverse_start, design_sta)
+        return design_sta + (self.brokenchain or 0.0)
+
+    def structure_station(self, design_sta: float) -> float:
+        """구조물 판정에 쓰는 측점 (구조물 엑셀은 설계측점, 정방향에서만 파정을 같이 더해 둔다)"""
+        return design_sta if self.is_reverse else design_sta + (self.brokenchain or 0.0)
+
+    def curve_type(self, design_type: str) -> str:
+        """설계 방향 곡선 주요점 → 표지판(운영 방향) 주요점"""
+        return REVERSE_CURVE_TYPES.get(design_type, design_type) if self.is_reverse else design_type
+
+    def vip_type(self, design_type: str) -> str:
+        return REVERSE_VIP_TYPES.get(design_type, design_type) if self.is_reverse else design_type
+
+    def slopes(self, prev_slope: float, next_slope: float) -> tuple[float, float]:
+        """설계 방향 (진입, 진출) 기울기 → 운영 방향 (진입, 진출) 기울기"""
+        if self.is_reverse:
+            return -next_slope, -prev_slope
+        return prev_slope, next_slope
