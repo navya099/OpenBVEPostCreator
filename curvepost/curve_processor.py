@@ -5,6 +5,7 @@ from curvepost.curve_data_filter import CurveDataFilter
 from curvepost.curve_util import cal_speed
 from curvepost.curveline.curveline import CurveLineProcessor
 from curvepost.curveline.object_factory import CurveObjectFactory
+from infrastructure.csvmanager import CSVManager
 
 # 노선 종류별로 곡선표를 설치하지 않는 구조물
 NO_CURVE_POST_STRUCTURES = {'일반철도': ('터널',)}
@@ -55,8 +56,9 @@ class CurveProcessor:
                 self.processor.process(ip, design_type, sign_type, station_text, img_f_name, openfile_name,
                                        structure, speed)
 
+                placement = CSVManager.template_placement(self.source_directory, openfile_name)
                 csvobject = self.factory.create(ip, sign_type, structure, station, object_index,
-                                                img_f_name, object_folder, speed)
+                                                img_f_name, object_folder, speed, placement)
                 objects.append(csvobject)
                 object_index += 1
         return objects

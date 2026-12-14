@@ -53,6 +53,13 @@ class CSVManager:
         return assembly.assemble_lines(source_directory, template_name)
 
     @staticmethod
+    def template_placement(source_directory: str, template_name: str) -> tuple[float, float] | None:
+        """조립 템플릿이면 설치점에서 얻은 .freeobj (옆 거리, y). 통짜 CSV 템플릿이면 None (구조물별 offset 사용)."""
+        if os.path.exists(os.path.join(source_directory, f'{template_name}.csv')):
+            return None
+        return assembly.freeobj_placement(source_directory, template_name)
+
+    @staticmethod
     def _read_lines(path):
         with open(path, 'r', encoding='utf-8') as f:
             return f.readlines()

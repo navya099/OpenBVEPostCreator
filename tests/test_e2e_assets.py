@@ -93,3 +93,48 @@ def test_metro_curve_images_are_drawn(inputs, tmp_path, fallback_font):
         assert orange > 0.02 * img.width * img.height, f'{name}.png 에 곡선표 글자가 없음'
     assert (target / 'IP1_PC_600.png').exists()
     assert (target / 'IP2_BC_700.png').exists()
+
+
+def test_assembled_curve_post_placed_by_install_point(inputs, tmp_path, fallback_font):
+    """조립식 템플릿(준고속 곡선표)은 설치점이 오브젝트 원점이고, 설치점 x·y 가 .freeobj 의 x·y 가 된다.
+
+    구조물별 offset 설정은 쓰지 않는다 (일부러 엉뚱한 값을 줘도 결과가 같아야 한다).
+    """
+    from infrastructure import assembly
+    source = os.path.join(CURVE_PATHS.source_root, '준고속철도')
+    target = tmp_path / 'BVE' / 'Object' / 'post'
+    state = AppState(start_station=900, end_station=2200, alignment_type='준고속철도', posttype='곡선표',
+                     structure_excel_path=inputs['excel'], target_directory=str(target), start_index=100,
+                     info_path=inputs['곡선표'],
+                     offset={'토공': (99, 9), '교량': (99, 9), '터널': (99, 9)},
+                     track_mode='double', track_direction={'main': -1, 'sub': 1},
+                     track_index={'main': 0, 'sub': 1})
+    logs = []
+    GeneratorFactory.GENERATORS['곡선표'](state, logs.append, GeneratorPaths(
+        CURVE_PATHS.source_root, str(tmp_path / 'work'))).generate()
+    assert logs[-1] == '모든 작업이 완료됐습니다.', logs
+
+    lines = [l for l in (target / 'curve_post.txt').read_text(encoding='utf-8').splitlines() if '.freeobj' in l]
+    assert lines
+    structures = set()
+    for line in lines:
+        m = re.match(r'[\d.]+,\.freeobj (\d);\d+;([-\d.]+);([-\d.]+);(\d+);,;IP\d+(하|상)_(\w+)-(\w+)$', line)
+        assert m, line
+        track, x, y, rot, _, kind, structure = m.groups()
+        root = assembly.install_point(source, f'{kind}_{structure}용')
+        direction = -1 if track == '0' else 1          # 하선 왼쪽, 상선 오른쪽
+        assert float(x) == pytest.approx(direction * -root[0]), line
+        assert float(y) == pytest.approx(root[1]), line
+        assert rot == ('0' if direction == -1 else '180'), line
+        structures.add(structure)
+    assert structures == {'토공', '교량', '터널'}
+
+    # 오브젝트는 설치점이 원점: 기둥 아래 가운데가 (0, 0)
+    for csv in (target / f for f in os.listdir(target) if f.endswith('.csv')):
+        text = csv.read_text(encoding='utf-8')
+        assert '원점 = 설치점' in text
+        pole = text.split(';부품 기둥')[1].split(';부품')[0] if ';부품 기둥' in text else None
+        if pole:
+            verts = [[float(v) for v in l.split(',')[1:4]] for l in pole.splitlines() if l.startswith('AddVertex')]
+            assert min(v[1] for v in verts) == pytest.approx(0)
+            assert (min(v[0] for v in verts) + max(v[0] for v in verts)) / 2 == pytest.approx(0, abs=1e-4)
