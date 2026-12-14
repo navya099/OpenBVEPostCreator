@@ -1,5 +1,5 @@
 import tkinter as tk
-from tkinter import filedialog, ttk
+from tkinter import filedialog, messagebox, ttk
 from controller.dialogs import DialogService
 from gui.offset_setting_ui import OFFSetSettingUI
 from gui.track_setting_ui import TRACKSettingUI
@@ -48,4 +48,7 @@ class TkDialogService(DialogService):
         dialog = TRACKSettingUI(self.master)
         self.master.wait_window(dialog)
         return dialog.result
+
+    def confirm(self, title, message) -> bool:
+        return messagebox.askyesno(title, message, parent=self.master)
 

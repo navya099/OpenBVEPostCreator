@@ -7,11 +7,14 @@
     xvfb-run -a python -m pytest tests/test_gui_smoke.py
 """
 import os
+import threading
+import time
 
 import pandas as pd
 import pytest
 
 tk = pytest.importorskip('tkinter')
+import tkinter.font  # noqa: E402,F401
 
 from config import KM_PATHS  # noqa: E402
 from controller.dialogs import DialogService  # noqa: E402
@@ -40,7 +43,8 @@ class FakeDialogs(DialogService):
 
     def select_file(self, title, file_ext):
         self.calls.append(('file', title))
-        return self.file
+        # file 이 dict 이면 대화상자 제목으로 고른다 (구조물 파일 / info 파일)
+        return self.file.get(title) if isinstance(self.file, dict) else self.file
 
     def select_directory(self, title):
         self.calls.append(('directory', title))
@@ -55,6 +59,12 @@ class FakeDialogs(DialogService):
 
     def open_track_setting(self):
         return self.track
+
+    def confirm(self, title, message):
+        self.calls.append(('confirm', title))
+        return self.confirm_answer
+
+    confirm_answer = False
 
 
 def _walk(widget):
@@ -86,8 +96,30 @@ def _button(app, text):
 
 
 def _log(app):
+    _pump(app, 0.2)  # 로그는 큐를 거쳐 주기적으로 출력된다
     box = next(w for w in _walk(app) if isinstance(w, tk.Text))
     return box.get('1.0', 'end')
+
+
+def _pump(app, seconds):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        app.update()
+        time.sleep(0.01)
+
+
+def _wait_until(app, cond, timeout=120):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        app.update()
+        if cond():
+            return
+        time.sleep(0.02)
+    raise AssertionError('시간 초과')
+
+
+def _disabled(btn):
+    return btn.instate(['disabled'])
 
 
 @pytest.fixture
@@ -139,15 +171,20 @@ def test_run_missing_settings_reports_them(make_app):
 
 
 @pytest.mark.skipif(not os.path.isdir(KM_PATHS.source_root), reason='assets 없음')
-def test_full_km_run_through_gui(make_app, tmp_path, fallback_font):
+@pytest.mark.parametrize('posttype', ['거리표', '곡선표'])
+def test_full_run_through_gui(posttype, make_app, tmp_path, fallback_font):
+    """GUI → 작업 스레드 생성 완료. 곡선표(도시철도)는 작업 스레드에서 matplotlib로 DXF를 그린다."""
     excel = tmp_path / 'structure.xlsx'
     with pd.ExcelWriter(excel) as w:
         pd.DataFrame([['A교', 1100, 1300, 200]]).to_excel(w, sheet_name='교량', header=False, index=False)
         pd.DataFrame([['B터널', 1500, 2100, 600]]).to_excel(w, sheet_name='터널', header=False, index=False)
-    target = tmp_path / 'BVE' / 'Object' / 'km'
+    curve = tmp_path / 'curve.txt'
+    curve.write_text('0,0,0\n1000,-900,60\n1100,-600,80\n1300,-900,60\n1400,0,0\n1600,700,50\n1900,0,0\n')
+    target = tmp_path / 'BVE' / 'Object' / 'post'
     target.mkdir(parents=True)
     dialogs = FakeDialogs(
-        directory=str(target), file=str(excel), options=['도시철도', '거리표'],
+        directory=str(target), file={'구조물 파일': str(excel), 'info 파일 선택': str(curve)},
+        options=['도시철도', posttype],
         offset={'토공': (3.3, 0), '교량': (3.0, 0), '터널': (4.5, 0)},
         track={'mode': 'single', 'direction': {'main': -1, 'sub': None}, 'distance': 0,
                'index': {'main': 0, 'sub': None}},
@@ -160,14 +197,89 @@ def test_full_km_run_through_gui(make_app, tmp_path, fallback_font):
         entry.delete(0, 'end')
         entry.insert(0, value)
 
-    for text in ['대상 디렉터리 설정', '구조물 엑셀 파일 선택', '오프셋 설정', '선로 설정']:
+    for text in ['대상 디렉터리 설정', '구조물 엑셀 파일 선택', 'INFO 경로 선택', '오프셋 설정', '선로 설정']:
         _button(app, text).invoke()
-    _button(app, '작업 시작').invoke()
-    app.update()
+    run = _button(app, '작업 시작')
+    run.invoke()
+    # 생성은 작업 스레드에서 → 끝날 때까지 GUI 이벤트 루프를 돌리며 기다린다
+    _wait_until(app, lambda: not _disabled(run))
 
     log = _log(app)
     assert '모든 작업이 완료됐습니다.' in log, log
-    post = (target / 'km_post.txt').read_text(encoding='utf-8')
-    # 도시철도 100m 간격, [900, 2200) → 900 ~ 2100 (13개)
-    assert post.count('.freeobj') == 13
-    assert post.startswith('900')
+    if posttype == '거리표':
+        post = (target / 'km_post.txt').read_text(encoding='utf-8')
+        # 도시철도 100m 간격, [900, 2200) → 900 ~ 2100 (13개)
+        assert post.count('.freeobj') == 13
+        assert post.startswith('900')
+    else:
+        post = (target / 'curve_post.txt').read_text(encoding='utf-8')
+        assert post.count('.freeobj') >= 4
+        assert (target / 'IP1_PC_600.png').exists()  # 작업 스레드에서 DXF→PNG 변환 결과
+
+
+def test_gui_stays_responsive_while_generating(make_app, monkeypatch):
+    app = make_app(FakeDialogs())
+    controller = app.controller
+    release = threading.Event()
+    worker_thread = []
+
+    def slow_execute():
+        worker_thread.append(threading.current_thread())
+        controller.log('생성 시작(가짜)')
+        release.wait(10)
+        controller.log('생성 끝(가짜)')
+
+    monkeypatch.setattr(controller, 'prepare', lambda: True)
+    monkeypatch.setattr(controller, 'execute', slow_execute)
+
+    run = _button(app, '작업 시작')
+    settings = _button(app, '오프셋 설정')
+    run.invoke()  # 바로 돌아와야 한다 (GUI 스레드가 막히지 않음)
+
+    # 작업 중: 이벤트 루프가 돌고(after 콜백 실행), 작업 스레드의 로그가 표시되고, 버튼이 잠긴다
+    ticks = []
+    app.after(10, lambda: ticks.append(1))
+    _wait_until(app, lambda: ticks and '생성 시작(가짜)' in _log(app), timeout=5)
+    assert worker_thread and worker_thread[0] is not threading.main_thread()
+    assert _disabled(run) and _disabled(settings)
+    assert '실행 중' in str(run.cget('text'))
+
+    # 작업 중 다시 눌러도 두 번 실행되지 않는다
+    run.invoke()
+    assert len(worker_thread) == 1
+
+    release.set()
+    _wait_until(app, lambda: not _disabled(run), timeout=5)
+    assert '생성 끝(가짜)' in _log(app)
+    assert not _disabled(settings) and '작업 시작' in str(run.cget('text'))
+
+
+def test_exit_while_running_asks_confirmation(make_app, monkeypatch):
+    dialogs = FakeDialogs()
+    app = make_app(dialogs)
+    release = threading.Event()
+    monkeypatch.setattr(app.controller, 'prepare', lambda: True)
+    monkeypatch.setattr(app.controller, 'execute', lambda: release.wait(10))
+    run = _button(app, '작업 시작')
+    run.invoke()
+
+    dialogs.confirm_answer = False
+    _button(app, '종료').invoke()
+    assert ('confirm', '작업 중') in dialogs.calls
+    assert app.winfo_exists()  # 아니오 → 창 유지
+
+    release.set()
+    _wait_until(app, lambda: not _disabled(run), timeout=5)
+    dialogs.calls.clear()
+    _button(app, '종료').invoke()  # 작업이 없으면 묻지 않고 닫는다
+    assert not dialogs.calls
+
+
+def test_log_area_visible_at_minimum_size(make_app):
+    app = make_app(FakeDialogs())
+    min_w, min_h = app.minsize()
+    app.geometry(f'{min_w}x{min_h}')
+    _pump(app, 0.2)
+    box = next(w for w in _walk(app) if isinstance(w, tk.Text))
+    line_height = tk.font.Font(font=box.cget('font')).metrics('linespace')
+    assert box.winfo_height() >= 4 * line_height, (box.winfo_height(), line_height)

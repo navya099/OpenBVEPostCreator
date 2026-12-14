@@ -21,3 +21,7 @@ class DialogService(ABC):
     @abstractmethod
     def open_track_setting(self) -> dict[str, str] | None:
         pass
+
+    @abstractmethod
+    def confirm(self, title: str, message: str) -> bool:
+        pass

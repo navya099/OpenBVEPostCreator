@@ -3,12 +3,12 @@ import re
 
 import ezdxf
 import numpy as np
+import matplotlib
+matplotlib.use('Agg')  # 작업 스레드에서 그리므로 GUI 백엔드(TkAgg)를 쓰면 안 된다 — pyplot import 전에 지정
 from ezdxf.addons.drawing import RenderContext, Frontend
 from ezdxf.addons.drawing.matplotlib import MatplotlibBackend
 from matplotlib import pyplot as plt
 from PIL import Image
-import matplotlib
-matplotlib.use('Agg')
 
 class DXF2IMG:
     """DXF 파일을 이미지로 변환하는 클래스"""

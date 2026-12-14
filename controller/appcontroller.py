@@ -48,17 +48,29 @@ class AppController:
     def set_infopath(self):
         self.select_file('info_path', 'info 파일 선택', '*.*')
 
-    def run(self):
+    def prepare(self) -> bool:
+        """사전작업 (노선/제표 선택, 설정 검증). 대화상자를 띄우므로 GUI(메인) 스레드에서 호출."""
         try:
-            # 사전작업 (노선/제표 선택, 설정 검증)
             setup = PreRunSetup(dialogs=self.dialogs, state=self.state, logger=self.log)
             if not setup.run():
                 self.log("사전 설정 실패")
-                return
+                return False
+            return True
+        except Exception as ex:
+            self.log(f'치명적 실행 에러: {ex}')
+            return False
 
+    def execute(self):
+        """제표 생성. 대화상자를 쓰지 않으므로 작업 스레드에서 호출해도 된다."""
+        try:
             MainRunner(state=self.state, logger=self.log, generator_type=self.state.posttype).run()
         except Exception as ex:
             self.log(f'치명적 실행 에러: {ex}')
+
+    def run(self):
+        """사전작업 + 생성 (동기 실행)"""
+        if self.prepare():
+            self.execute()
 
     def set_offset(self):
         result = self.dialogs.open_offset_setting()

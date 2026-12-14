@@ -1,5 +1,18 @@
+import gc
+import queue
+import threading
 import tkinter as tk
 from tkinter import ttk
+
+# 로그 영역 최소 줄 수와 창 최소 높이 (로그가 찌그러지지 않는 높이)
+LOG_LINES = 6
+MIN_HEIGHT = 700
+RUN_TEXT = "▶  작업 시작"
+RUNNING_TEXT = "⏳  실행 중…"
+# 작업 스레드 → GUI 로그 전달 주기(ms)
+LOG_POLL_MS = 50
+# 로그 큐에서 작업 종료를 알리는 표식
+_WORKER_DONE = object()
 
 
 # ── 색상 팔레트 ───────────────────────────────────────────────────────────
@@ -26,6 +39,10 @@ class GUIWidget:
     def __init__(self, master, controller):
         self.master = master
         self.controller = controller
+        self._log_queue = queue.Queue()
+        self._worker = None
+        self._lock_buttons = []   # 작업 중 잠그는 버튼 (실행·설정)
+        self.run_button = None
         self._setup_window()
         self._setup_style()
 
@@ -33,7 +50,7 @@ class GUIWidget:
     def _setup_window(self):
         self.master.configure(bg=COLORS["bg"])
         self.master.resizable(True, True)
-        self.master.minsize(820, 640)
+        self.master.minsize(820, MIN_HEIGHT)
 
     # ── ttk 스타일 정의 ───────────────────────────────────────────────────
     def _setup_style(self):
@@ -143,6 +160,8 @@ class GUIWidget:
         ttk.Separator(self.master, orient="horizontal").pack(fill="x", padx=0, pady=0)
         self._build_log()
         self.controller.set_logger(self.write_log)
+        self.master.protocol("WM_DELETE_WINDOW", self.on_exit)
+        self.master.after(LOG_POLL_MS, self._drain_log)
 
     # ── 헤더 영역 ─────────────────────────────────────────────────────────
     def _build_header(self):
@@ -168,7 +187,7 @@ class GUIWidget:
     # ── 본문 (설정 + 버튼) ────────────────────────────────────────────────
     def _build_body(self):
         body = tk.Frame(self.master, bg=COLORS["bg"])
-        body.pack(fill="x", padx=20, pady=16)
+        body.pack(fill="x", padx=20, pady=12)
 
         # 좌측: 측점 설정
         left = tk.Frame(body, bg=COLORS["bg"])
@@ -216,7 +235,7 @@ class GUIWidget:
         chk2.pack(anchor="w", pady=3)
 
         # ─ 파일/경로 설정 ─
-        tk.Frame(right, bg=COLORS["border"], height=1).pack(fill="x", pady=12)
+        tk.Frame(right, bg=COLORS["border"], height=1).pack(fill="x", pady=8)
         self._section_label(right, "📁 파일 및 경로")
 
         file_frame = tk.Frame(right, bg=COLORS["bg"])
@@ -227,7 +246,7 @@ class GUIWidget:
         self._icon_button(file_frame, "INFO 경로 선택",        self.on_select_infopath,         "Secondary.TButton")
 
         # ─ 고급 설정 ─
-        tk.Frame(right, bg=COLORS["border"], height=1).pack(fill="x", pady=12)
+        tk.Frame(right, bg=COLORS["border"], height=1).pack(fill="x", pady=8)
         self._section_label(right, "🔧 고급 설정")
 
         adv_frame = tk.Frame(right, bg=COLORS["bg"])
@@ -237,17 +256,19 @@ class GUIWidget:
         self._icon_button(adv_frame, "오프셋 설정", self.on_set_offset, "Secondary.TButton")
 
         # ─ 실행 / 종료 ─
-        tk.Frame(right, bg=COLORS["border"], height=1).pack(fill="x", pady=12)
+        tk.Frame(right, bg=COLORS["border"], height=1).pack(fill="x", pady=8)
 
         run_frame = tk.Frame(right, bg=COLORS["bg"])
         run_frame.pack(fill="x", pady=(0, 4))
 
-        ttk.Button(
+        self.run_button = ttk.Button(
             run_frame,
-            text="▶  작업 시작",
+            text=RUN_TEXT,
             style="Action.TButton",
             command=self.on_run,
-        ).pack(side="left", padx=(0, 8))
+        )
+        self.run_button.pack(side="left", padx=(0, 8))
+        self._lock_buttons.append(self.run_button)
 
         ttk.Button(
             run_frame,
@@ -291,6 +312,7 @@ class GUIWidget:
             padx=12,
             pady=10,
             wrap="word",
+            height=LOG_LINES,  # 기본값(24줄)이면 창이 낮을 때 로그 영역이 가장 먼저 줄어든다
         )
         scroll = ttk.Scrollbar(log_frame, command=self.log_box.yview)
         self.log_box.configure(yscrollcommand=scroll.set)
@@ -341,13 +363,44 @@ class GUIWidget:
     # ── 헬퍼: 아이콘 버튼 ────────────────────────────────────────────────
     def _icon_button(self, parent, text, command, style):
         btn = ttk.Button(parent, text=text, style=style, command=command)
-        btn.pack(fill="x", pady=3)
+        btn.pack(fill="x", pady=2)
+        self._lock_buttons.append(btn)
 
     # ── 로그 출력 ─────────────────────────────────────────────────────────
     def write_log(self, msg):
-        self.log_box.configure(state="normal")
-        self.log_box.insert(tk.END, msg + "\n")
-        self.log_box.see(tk.END)
+        """어느 스레드에서 불러도 된다. 실제 출력은 GUI 스레드의 _drain_log 가 한다."""
+        self._log_queue.put(str(msg))
+
+    def _drain_log(self):
+        lines = []
+        done = False
+        try:
+            while True:
+                item = self._log_queue.get_nowait()
+                if item is _WORKER_DONE:
+                    done = True
+                else:
+                    lines.append(item)
+        except queue.Empty:
+            pass
+        if lines:
+            self.log_box.insert(tk.END, "\n".join(lines) + "\n")
+            self.log_box.see(tk.END)
+        if done:
+            self._set_running(False)
+        self.master.after(LOG_POLL_MS, self._drain_log)
+
+    @property
+    def is_running(self):
+        return self._worker is not None and self._worker.is_alive()
+
+    def _set_running(self, running):
+        state = ["disabled"] if running else ["!disabled"]
+        for btn in self._lock_buttons:
+            btn.state(state)
+        self.run_button.configure(text=RUNNING_TEXT if running else RUN_TEXT)
+        if not running:
+            self._worker = None
 
     # ── 이벤트 핸들러 ─────────────────────────────────────────────────────
     def on_select_excel(self):
@@ -366,10 +419,29 @@ class GUIWidget:
             "brokenchain":   self.brokenchain_var.get(),
             "start_index":   self.start_index_var.get(),
         }
+        if self.is_running:
+            return
         self.controller.update_state(gui_state)
-        self.controller.run()
+        # 노선/제표 선택 대화상자와 설정 검증은 GUI 스레드에서
+        if not self.controller.prepare():
+            return
+        # 생성은 작업 스레드에서 (GUI가 멈추지 않도록)
+        # 닫힌 설정 창의 Tk 변수 등이 작업 스레드에서 가비지 수집되면 Tcl 오류가 나므로 미리 정리
+        gc.collect()
+        self._set_running(True)
+        self._worker = threading.Thread(target=self._run_worker, name="post-generator", daemon=True)
+        self._worker.start()
+
+    def _run_worker(self):
+        try:
+            self.controller.execute()
+        finally:
+            self._log_queue.put(_WORKER_DONE)
 
     def on_exit(self):
+        if self.is_running and not self.controller.dialogs.confirm(
+                "작업 중", "제표 생성이 진행 중입니다. 지금 종료하면 결과가 완성되지 않습니다.\n종료할까요?"):
+            return
         self.master.destroy()
 
     def on_set_offset(self):
