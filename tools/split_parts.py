@@ -4,9 +4,10 @@
 
     python tools/split_parts.py assets/curve/준고속철도            # 미리보기
     python tools/split_parts.py assets/curve/준고속철도 --apply    # 부품·조립 정보 쓰고 통짜 CSV 삭제
+    python tools/split_parts.py assets/km_post/준고속철도          # 거리표 (km표·m표)도 같은 방식
 
 분류 규칙 (SketchUp 에서 내보낸 메시 블록 단위):
-- 기초: 콘크리트 텍스처 블록, 그리고 기둥 아래끝 근처(0.4m 이내)에만 있는 블록(베이스 플레이트).
+- 기초: 콘크리트 텍스처 블록, 그리고 기둥 아래끝 근처(0.45m 이내)에만 있는 블록(베이스 플레이트).
   부품 파일(parts/기초)로 쓴다. 같은 모양(1.5mm 이하 차이)은 하나로 합친다.
 - 기둥: 기둥 텍스처(Metal_Corrogated) 블록과, 그 외곽 안에 들어가는 텍스처 없는 블록(마감·캡).
   파일로 쓰지 않고 높이·지름만 뽑아 파라메트릭 기둥(infrastructure/parametric.py)으로 바꾼다.
@@ -17,6 +18,7 @@
   (예: x -3.47)는 템플릿에 남기지 않는다 — 구조물별 offset 설정이 .freeobj x·y 로 정한다.
   터널(벽 부착)은 표지 이미지 면에서 표지면 중심(원래 좌표)과 벽기울기를 뽑는다.
   알루미늄 테두리·브래킷·뒷판 장식 등 사각 판이 아닌 부분은 버린다.
+- 터널(벽 부착)은 기둥·기초 없이 전부 표지판이다. 거리표 터널은 벽에서 V 자로 내민 양면 판(받침 + 판 두 장)이다.
 
 검증: 기초는 원래와 블록 단위 1.5mm, 기둥은 외곽 5mm, 표지판 판은 원래 이미지 면 외곽과
 ``SIGN_TOLERANCE`` 안 (규칙 배치라 원래와 조금 다를 수 있어 차이를 출력한다).
@@ -35,19 +37,34 @@ from infrastructure import assembly, signrules  # noqa: E402
 
 POLE_TEXTURES = ('Metal_Corrogated_Shiny.jpg',)
 FOUNDATION_TEXTURES = ('1486698214149_thumb550x550.jpg',)
-SIGN_TYPES = ('SP', 'PC', 'CP', 'PS', 'BC', 'EC', 'BVC', 'VIP', 'EVC')
+SIGN_TYPES = ('SP', 'PC', 'CP', 'PS', 'BC', 'EC', 'BVC', 'VIP', 'EVC', 'km표', 'm표')
+KM_TYPES = ('km표', 'm표')
 # 잘못 들어간 자리표시 텍스처 → 바른 이름 (준고속 EC_교량용의 반경판이 6000.png 로 되어 있었다)
 TEXTURE_FIXES = {'6000.png': 'R.png'}
 GEOMETRY_TOLERANCE = 0.0015
 NORMAL_TOLERANCE = 0.01
 ROLES = ('기초', '기둥', '표지판')
 SIGN_TOLERANCE = 0.15  # 규칙 배치 판 외곽이 원래와 이보다 다르면 잘못 (방향·위치 착오). 작은 차이는 출력만
-# 규칙 값 기본 (판 크기는 원래 메시에서 뽑는다)
-SIGN_DEFAULTS = {'종류': '곡선표', '두께': 0.056, '기둥여유': 0.003, '간격': 0.0,
-                 '벽두께': 0.01, '벽_반경판_간격': 0.3, '옆면': 'Aluminum.jpg'}
+FOUNDATION_REACH = 0.45  # 기둥 아래끝에서 이 높이 안에만 있는 블록은 기초(베이스 플레이트)
+# 규칙 값 기본 (판 크기는 원래 메시에서 뽑는다) — 제표 종류별
+SIGN_DEFAULTS = {
+    '곡선표': {'종류': '곡선표', '두께': 0.056, '기둥여유': 0.003, '간격': 0.0,
+            '벽두께': 0.01, '벽_반경판_간격': 0.3, '옆면': 'Aluminum.jpg'},
+    # 터널 V 자: 벽~판 가장자리 간격·판이 벽 법선과 이루는 각은 원래 메시(준고속 km표·m표 터널) 값
+    '거리표': {'종류': '거리표', '두께': 0.054, '기둥여유': 0.003, '간격': 0.0,
+            '벽두께': 0.01, '벽방식': 'V', '벽_간격': 0.074, 'V각': 30.0, '옆면': 'Aluminum.jpg'},
+}
 # 판 이름 → (이미지, 반대 면). 반대 면 None 이면 옆면 재질.
-PLATE_TEXTURES = {'표지면': (assembly.SIGN_TEXTURE, assembly.SIGN_TEXTURE), '반경판': ('R.png', 'curve.png'),
-                  '반경판_벽': ('R.png', None)}
+PLATE_TEXTURES = {'반경판': ('R.png', 'curve.png'), '반경판_벽': ('R.png', None),
+                  '표지면': (assembly.SIGN_TEXTURE, assembly.SIGN_TEXTURE),
+                  'km표': (assembly.SIGN_TEXTURE, assembly.SIGN_TEXTURE), 'm표': (assembly.SIGN_TEXTURE, assembly.SIGN_TEXTURE)}
+# 거리표 터널 V 자 받침 (크기는 규칙이 판마다 정한다)
+KM_WALL_BASE = {'폭': 0.5, '높이': 0.3, '텍스처': 'Metal_Corrogated_Shiny.jpg', '뒷면': 'Metal_Corrogated_Shiny.jpg'}
+
+
+def sign_kind(names):
+    """템플릿 이름들 → 제표 종류 (거리표 / 곡선표)"""
+    return '거리표' if all(n.split('_')[0] in KM_TYPES for n in names) else '곡선표'
 
 
 class Block:
@@ -85,9 +102,11 @@ def parse_blocks(path):
     return [Block(b) for b in blocks]
 
 
-def classify(blocks):
-    """블록 → 역할(기초/기둥/표지판)"""
+def classify(blocks, wall=False):
+    """블록 → 역할(기초/기둥/표지판). 벽 부착(터널)은 전부 표지판."""
     roles = {}
+    if wall:
+        return {i: '표지판' for i, b in enumerate(blocks) if b.vertices}
     poles = [b for b in blocks if b.texture in POLE_TEXTURES and b.vertices]
     pole_box = None
     if poles:
@@ -104,7 +123,7 @@ def classify(blocks):
         elif pole_box and b.texture is None and all(
                 pole_box[k][0] - 0.01 <= box[k][0] and box[k][1] <= pole_box[k][1] + 0.01 for k in range(3)):
             roles[i] = '기둥'
-        elif pole_box and box[1][1] <= pole_box[1][0] + 0.4:
+        elif pole_box and box[1][1] <= pole_box[1][0] + FOUNDATION_REACH:
             roles[i] = '기초'
         else:
             roles[i] = '표지판'
@@ -193,8 +212,13 @@ class Template:
         self.sign_texture = sign_texture
 
     def plate_blocks(self, name):
-        """원래 메시에서 판 이름에 해당하는 이미지 블록 (표지면: 주요점 이미지, 반경판: R)"""
-        texture = self.sign_texture if name == '표지면' else 'R.png'
+        """원래 메시에서 판 이름에 해당하는 이미지 블록 (표지면: 주요점·km표 이미지, 반경판: R)"""
+        return self.image_blocks(self.sign_texture if name == '표지면' else 'R.png')
+
+    def image_blocks(self, texture):
+        """원래 메시에서 그 이미지(조립용 표지.png 는 이 템플릿의 표지 이미지)를 쓰는 블록"""
+        if texture == assembly.SIGN_TEXTURE:
+            texture = self.sign_texture
         return [b for b in self.sign_blocks if TEXTURE_FIXES.get(b.texture, b.texture) == texture and b.vertices]
 
 
@@ -206,7 +230,7 @@ def split(directory):
         if name.split('_')[0] not in SIGN_TYPES:
             continue
         blocks = parse_blocks(path)
-        roles = classify(blocks)
+        roles = classify(blocks, wall=signrules.mount_of(name) == '벽')
         sign_texture = f'{name.split("_")[0]}.png'
         entries = []
         for role in ('기초', '기둥'):
@@ -303,18 +327,22 @@ def wall_mount(template, thickness):
 
 def sign_config(templates):
     """원래 메시에서 판 크기를 뽑아 표지판 설정을 만든다 (판마다 가장 흔한 크기)"""
+    kind = sign_kind(templates)
     sizes = {}
+    centred = {}
     for t in templates.values():
         mount = signrules.mount_of(t.name)
-        for name in ('반경판', '표지면'):
+        for name, key in _plate_names(kind, t.name, mount):
             blocks = t.plate_blocks(name)
-            if not blocks:
+            if not blocks or (kind == '거리표' and mount == '벽'):   # V 자 판은 크기를 기둥 표지에서 잰다
                 continue
-            key = f'{name}_벽' if mount == '벽' and name == '반경판' else name
             sizes.setdefault(key, {}).setdefault(plate_size(blocks), []).append(t.name)
-    config = dict(SIGN_DEFAULTS)
+            if mount == '기둥측면':   # 교량: 판이 기둥 축 가운데인가
+                box = _box(blocks)
+                centred.setdefault(key, []).append(abs(box[0][0] + box[0][1]) / 2 < 0.01)
+    config = dict(SIGN_DEFAULTS[kind])
     config['판'] = {}
-    for key in ('반경판', '반경판_벽', '표지면'):
+    for key in PLATE_TEXTURES:
         if key not in sizes:
             continue
         (w, h), _ = max(sizes[key].items(), key=lambda kv: len(kv[1]))
@@ -322,8 +350,19 @@ def sign_config(templates):
         plate = {'폭': w, '높이': h, '텍스처': image}
         if back:
             plate['뒷면'] = back
+        if centred.get(key) and all(centred[key]):
+            plate['교량_가운데'] = True
         config['판'][key] = plate
+    if config.get('벽방식') == 'V' and any(signrules.mount_of(n) == '벽' for n in templates):
+        config['판']['받침'] = dict(KM_WALL_BASE)
     return config, sizes
+
+
+def _plate_names(kind, template_name, mount):
+    """[(원래 메시의 판 이름, 판 설정 이름)]"""
+    if kind == '거리표':
+        return [('표지면', template_name.split('_')[0])]
+    return [(name, f'{name}_벽' if mount == '벽' and name == '반경판' else name) for name in ('반경판', '표지면')]
 
 
 def build_spec(template, config):
@@ -341,6 +380,9 @@ def build_spec(template, config):
 def _base_spec(template, config):
     by_role = {part.role: (part, pos) for part, pos in template.entries}
     if '기둥' not in by_role:
+        if config.get('벽방식') == 'V':   # 원점 = 벽 (x 최소) 위 외곽 가운데 높이
+            box = _box([b for b in template.blocks if b.vertices])
+            return {'부품': []}, [box[0][0], (box[1][0] + box[1][1]) / 2, (box[2][0] + box[2][1]) / 2]
         root, tilt = wall_mount(template, config['벽두께'])
         return {'벽기울기': tilt, '부품': []}, root
     pole, root = by_role['기둥']
@@ -381,21 +423,19 @@ def verify(parts_directory, templates, specs, config, anchors):
     worst = 0.0
     sign_diffs = {}
     for name, t in templates.items():
-        roles = classify(t.blocks)
+        roles = classify(t.blocks, wall=signrules.mount_of(name) == '벽')
         pole_blocks = [b for i, b in enumerate(t.blocks) if roles.get(i) == '기둥']
         base_blocks = [b for i, b in enumerate(t.blocks) if roles.get(i) == '기초' and b.vertices]
         assembled = []
-        sign_diffs[name] = {}
+        images = {}   # 이미지 텍스처 → 생성한 판의 그 이미지 블록 (V 자처럼 여러 장이면 합쳐 비교)
         for placed in assembly.place(parts_directory, name, specs[name], config):
             blocks = _blocks_of(assembly.transform_lines(placed.lines, anchors[name]))
             if placed.name == '기둥':
                 _check_pole(name, pole_blocks, blocks)
             elif placed.part == '생성:판':
-                image = signrules.plate_spec(config, placed.name, signrules.mount_of(name))['텍스처']
-                diff = _box_diff(t.plate_blocks(placed.name), [b for b in blocks if b.texture == image])
-                if diff > SIGN_TOLERANCE:
-                    raise AssertionError(f'{name}: {placed.name} 판이 원래 이미지 면과 {diff * 1000:.0f}mm 어긋남')
-                sign_diffs[name][placed.name] = diff
+                for b in blocks:
+                    if b.texture in IMAGE_LABELS:
+                        images.setdefault(b.texture, []).append(b)
             else:
                 assembled += [(b.texture, b.vertices) for b in blocks]
         original = [(b.texture, b.vertices) for b in base_blocks]
@@ -414,10 +454,23 @@ def verify(parts_directory, templates, specs, config, anchors):
                 raise AssertionError(f'{name}: 맞는 블록 없음 ({tex}, {len(verts)}점, 차이 {best})')
             worst = max(worst, best[0])
             remaining.pop(best[1])
-        for plate in ('반경판', '표지면'):
-            if t.plate_blocks(plate) and plate not in sign_diffs[name]:
-                raise AssertionError(f'{name}: 원래 있던 {plate} 이 규칙 배치에 없습니다')
+        sign_diffs[name] = {}
+        for texture, label in IMAGE_LABELS.items():
+            original_image = t.image_blocks(texture)
+            if not original_image:
+                if texture in images:
+                    raise AssertionError(f'{name}: 원래 없던 {label} 이 규칙 배치에 있습니다')
+                continue
+            if texture not in images:
+                raise AssertionError(f'{name}: 원래 있던 {label} 이 규칙 배치에 없습니다')
+            diff = _box_diff(original_image, images[texture])
+            if diff > SIGN_TOLERANCE:
+                raise AssertionError(f'{name}: {label} 판이 원래 이미지 면과 {diff * 1000:.0f}mm 어긋남')
+            sign_diffs[name][label] = diff
     return worst, sign_diffs
+
+
+IMAGE_LABELS = {assembly.SIGN_TEXTURE: '표지면', 'R.png': '반경판'}   # 원래 메시와 비교할 판 이미지
 
 
 def _box(blocks):

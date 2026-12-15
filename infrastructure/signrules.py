@@ -21,15 +21,20 @@
     곡선표: 위에서부터 [반경판(SP·BC·PS·EC만), 표지면]
       - 표지면: 앞·뒤 모두 표지 이미지 (``표지.png`` → 주요점 이미지)
       - 반경판: 곡선에 들어가는 열차가 보는 면에 R 이미지 — SP·BC 는 앞(-z), PS·EC 는 뒤집어(회전 y 180) 뒤(+z).
+    거리표: [표지면] 하나. 판 설정은 템플릿 종류 이름(``km표`` / ``m표``), 앞·뒤 모두 표지 이미지.
 
 어디에 붙이나 (구조물별, ``MOUNTS``)
     토공 (기둥중앙): 판들을 기둥 축에 가운데 맞춰 기둥 꼭대기부터 아래로 쌓는다. 판 두께는
                     ``두께`` 와 (기둥 지름 + 2×``기둥여유``) 중 큰 값 — 판이 기둥을 감싼다.
     교량 (기둥측면): 쌓는 방식은 같고, 판의 기둥 쪽 끝을 기둥 뒷면(선로 반대쪽)에 맞춰 선로 쪽으로 내민다.
+                    판 설정에 ``"교량_가운데": true`` 면 교량에서도 기둥 축 가운데 (준고속 km표).
     터널 (벽):     원점 = 벽에 붙은 표지면의 판 중심. 표지면은 뒷면이 벽에 닿고 선로를 본다.
                     나머지 판(반경판)은 표지면 위 ``벽_반경판_간격`` 에 벽과 직각으로 선로 쪽에 내민다.
                     템플릿의 ``벽기울기``(도) 만큼 표지면 중심을 축으로 전체를 기울인다
                     (위가 선로에서 멀어지는 쪽이 +).
+    터널 V자 (``"벽방식": "V"``, 거리표): 원점 = 벽 위 표지 가운데 높이. 벽에서 ``벽_간격`` 만큼 받침(판 설정
+                    ``받침``)을 대고, 그 앞에 표지면 두 장을 V 자(삼각기둥)로 세운다. 각 판은 벽 법선과 ``V각``(도)
+                    만큼 틀어져 한 장은 앞(-z), 한 장은 뒤(+z) 열차를 본다. 판 뒷면(V 안쪽)은 ``옆면`` 재질.
 """
 import math
 from dataclasses import dataclass
@@ -50,16 +55,21 @@ class Plate:
     rotation: tuple  # 회전 [x, y, z] (도)
 
 
-def curve_plates(kind: str) -> list[tuple[str, str]]:
-    """곡선표 판 목록 (위에서 아래): [(판 이름, 이미지 면 '앞'/'뒤')]"""
+def curve_plates(kind: str) -> list[tuple[str, str, str]]:
+    """곡선표 판 목록 (위에서 아래): [(판 이름, 판 설정 이름, 이미지 면 '앞'/'뒤')]"""
     plates = []
     if kind in CURVE_ENTRY_SIDE:
-        plates.append(('반경판', CURVE_ENTRY_SIDE[kind]))
-    plates.append(('표지면', '앞'))
+        plates.append(('반경판', '반경판', CURVE_ENTRY_SIDE[kind]))
+    plates.append(('표지면', '표지면', '앞'))
     return plates
 
 
-PLATE_RULES = {'곡선표': curve_plates}
+def km_plates(kind: str) -> list[tuple[str, str, str]]:
+    """거리표 판 목록: 표지면 하나, 판 설정은 종류 이름 (km표 / m표)"""
+    return [('표지면', kind, '앞')]
+
+
+PLATE_RULES = {'곡선표': curve_plates, '거리표': km_plates}
 
 
 def split_template_name(template_name: str) -> tuple[str, str]:
@@ -79,7 +89,7 @@ TOWARD_TRACK = 1   # 템플릿은 선로 왼쪽 기준: 선로 중심 쪽 x 방�
 
 
 def plate_key(config: dict, name: str, mount: str) -> str:
-    """판 설정 이름: 벽 설치는 '<이름>_벽' 이 있으면 그것, 아니면 '<이름>'"""
+    """판 설정 이름: 벽 설치는 '<이름>_벽' 이 있으면 그것, 아니면 '<이름>' (이름 = 규칙의 판 설정 이름)"""
     key = f'{name}_벽' if mount == '벽' and f'{name}_벽' in config['판'] else name
     if key not in config['판']:
         raise ValueError(f'표지판 설정에 판 "{key}" 이 없습니다')
@@ -101,6 +111,8 @@ def auto_layout(template_name: str, spec: dict, config: dict) -> list[dict]:
     plates = rule(kind)
     mount = mount_of(template_name)
     toward = TOWARD_TRACK
+    if mount == '벽' and config.get('벽방식') == 'V':
+        return _wall_v(plates, toward, config, mount)
     if mount == '벽':
         return _wall(plates, toward, spec.get('벽기울기', 0.0), config, mount)
     pole = next((e for e in spec['부품'] if e.get('생성') == '기둥'), None)
@@ -129,10 +141,11 @@ def _on_pole(plates, toward, pole, config, mount):
     thickness = max(config['두께'], diameter + 2 * config.get('기둥여유', 0.0))
     out = []
     y = base[1] + pole['높이']
-    for name, image_side in plates:
-        key = plate_key(config, name, mount)
+    for name, key, image_side in plates:
+        key = plate_key(config, key, mount)
         w, h = config['판'][key]['폭'], config['판'][key]['높이']
-        x = base[0] + (0.0 if mount == '기둥중앙' else toward * (w / 2 - diameter / 2))
+        centred = mount == '기둥중앙' or config['판'][key].get('교량_가운데')
+        x = base[0] + (0.0 if centred else toward * (w / 2 - diameter / 2))
         out.append(_item(name, key, (x, y - h / 2, base[2]), (0, 180 if image_side == '뒤' else 0, 0), thickness))
         y -= h + config.get('간격', 0.0)
     return out
@@ -142,19 +155,36 @@ def _wall(plates, toward, tilt_degrees, config, mount):
     """원점 = 벽에 붙은 표지면 중심. 나머지 판은 그 위에 벽과 직각으로."""
     tilt = toward * tilt_degrees
     thickness = config['벽두께']
-    (flat_name, _), flags = plates[-1], plates[:-1]
-    key = plate_key(config, flat_name, mount)
+    (flat_name, flat_key, _), flags = plates[-1], plates[:-1]
+    key = plate_key(config, flat_key, mount)
     sign = config['판'][key]
     out = [_item(flat_name, key, (0, 0, 0), (0, -90 * toward, tilt), thickness, back=config['옆면'])]
     tilt_m = rotation_z(math.radians(tilt))
     wall_x = -toward * thickness / 2
     y = sign['높이'] / 2 + config['벽_반경판_간격']
-    for name, image_side in reversed(flags):
-        key = plate_key(config, name, mount)
+    for name, key, image_side in reversed(flags):
+        key = plate_key(config, key, mount)
         w, h = config['판'][key]['폭'], config['판'][key]['높이']
         local = (wall_x + toward * w / 2, y + h / 2, 0.0)
         out.append(_item(name, key, _apply(tilt_m, local), (0, 180 if image_side == '뒤' else 0, tilt), thickness))
         y += h + config.get('간격', 0.0)
+    return out
+
+
+def _wall_v(plates, toward, config, mount):
+    """원점 = 벽 위 표지 가운데 높이. 받침 + 표지면 두 장을 V 자로 (앞 열차용, 뒤 열차용)."""
+    (name, key, _), = plates
+    key = plate_key(config, key, mount)
+    w, h = config['판'][key]['폭'], config['판'][key]['높이']
+    t, gap, angle = config['벽두께'], config['벽_간격'], math.radians(config['V각'])
+    half = w * math.sin(angle)                    # V 의 벽 쪽 너비 / 2
+    out = [_item('받침', '받침', (toward * gap / 2, 0.0, 0.0), (0, 90, 0), gap)]
+    out[0]['폭'], out[0]['높이'] = _r(2 * half), _r(h)
+    for suffix, z_sign, ry in (('앞', -1, -toward * config['V각']), ('뒤', 1, 180 + toward * config['V각'])):
+        normal = (toward * math.sin(angle), 0.0, z_sign * math.cos(angle))
+        face = (toward * (gap + w / 2 * math.cos(angle)), 0.0, z_sign * half / 2)
+        centre = tuple(f - n * t / 2 for f, n in zip(face, normal))
+        out.append(_item(f'{name}_{suffix}', key, centre, (0, ry, 0), t, back=config['옆면']))
     return out
 
 
