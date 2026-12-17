@@ -44,6 +44,8 @@
     터널 깃발 (``"벽방식": "깃발"``, 일반철도 기울기표): 벽에 붙는 표지면 없이 판들이 모두 벽과 직각으로
                     선로 쪽에 내민다. 원점 = 벽 위 점, 템플릿 ``표지면위치`` = 판 무리의 벽 쪽 끝 가운데,
                     ``벽기울기`` 만큼 그 점을 축으로 기운다. 판 두께 ``벽두께``.
+    기둥 선로면 (``"기둥방식": "선로면"``, 도시철도 곡선표): 판(``두께``)이 기둥의 선로 쪽 면에 붙어 회전 y ∓90 으로
+                    선로를 본다 (뒷면 ``옆면`` 재질). 위 끝 = 기둥 꼭대기 + 판 설정 ``기둥위``(음수면 아래).
     기둥 옆 (``"기둥방식": "옆"``, 도시철도 거리표): 얇은 판(``두께``)이 기둥 축 평면에 서고, 판 안쪽 끝이
                     기둥 면에서 ``기둥_판_간격`` 만큼 선로 쪽으로 떨어진다 (원래 메시의 브래킷은 만들지 않는다).
     기둥 V자 (``"기둥방식": "V"``, 일반철도 거리표): 같은 V 자 머리가 기둥을 감싼다. 받침 뒷면이 기둥 축에서
@@ -168,7 +170,8 @@ def _on_pole(plates, toward, pole, config, mount):
     thickness = max(config['두께'], diameter + 2 * config.get('기둥여유', 0.0))
     front = config.get('기둥방식') == '앞면'
     side = config.get('기둥방식') == '옆'
-    if front or side:   # 기둥 앞(-z)에 붙거나 기둥 옆에 떨어져 서는 얇은 판
+    facing = config.get('기둥방식') == '선로면'
+    if front or side or facing:   # 기둥 앞(-z)에 붙거나 기둥 옆에 떨어져 서는 얇은 판
         thickness = config['두께']
     z_off = diameter / 2 + config.get('기둥_판_간격', 0.0) + thickness / 2 if front else 0.0
     out = []
@@ -185,6 +188,11 @@ def _on_pole(plates, toward, pole, config, mount):
         else:
             centred = mount == '기둥중앙' or config['판'][key].get('교량_가운데')
             z = base[2]
+        if facing:   # 기둥의 선로 쪽 면에 붙어 선로를 본다, 뒷면은 옆면 재질
+            out.append(_item(name, key, (base[0] + toward * (diameter / 2 + thickness / 2), y - h / 2, base[2]),
+                             (0, -90 * toward, 0), thickness, back=config['옆면']))
+            y -= h + config.get('간격', 0.0)
+            continue
         if side:   # 판 안쪽 끝이 기둥 면에서 기둥_판_간격 떨어진다 (선로 쪽)
             x = base[0] + toward * (diameter / 2 + config.get('기둥_판_간격', 0.0) + w / 2)
         else:

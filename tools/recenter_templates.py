@@ -30,6 +30,8 @@ MIN_POLE_HEIGHT = 0.5
 RIGHT_SIDE_X = 0.5      # 원래 위치 x 가 이보다 크면 선로 오른쪽 기준으로 만든 템플릿
 TOLERANCE = 1e-4
 HEADER = ';부착 템플릿 좌표: 원점 = '
+# 곡선표 뒤에 붙는 CSV(도시철도 속도제한표)는 곡선표 원점을 쓴다 — 따로 옮기지 않는다
+FOLLOWS = '곡선표 원점'
 
 
 def _cmd(line):
@@ -130,6 +132,8 @@ def recenter_file(path, apply=False):
         lines = f.readlines()
     if lines and not lines[-1].endswith('\n'):
         lines[-1] += '\n'
+    if lines and lines[0].startswith(HEADER + FOLLOWS):   # 다른 템플릿 뒤에 붙는 CSV: 그 템플릿 원점 그대로
+        return ([0.0, 0.0, 0.0], False, False, [], False) if Mesh(lines).vertices else None
     lines = [ln for ln in lines if not ln.startswith(HEADER)]
     mesh = Mesh(lines)
     if not mesh.vertices:

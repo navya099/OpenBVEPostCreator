@@ -485,13 +485,16 @@ def sign_config(templates):
     side = _side_material(templates)
     if side:
         config['옆면'] = side
+    facing = _facing_mount(templates, kind) if '기둥방식' not in config else None
+    if facing:   # 판이 기둥의 선로 쪽 면에 붙어 선로를 본다 (도시철도 곡선표)
+        config.update(facing)
     side = _side_mount(templates, kind) if '기둥방식' not in config else None
     if side:   # 판이 기둥 옆에 떨어져 축 평면에 선다 (도시철도 거리표)
         config.update(side)
     front = _front_mount(templates, kind) if '기둥방식' not in config else None
     if front:   # 판이 기둥 축에서 벗어나 기둥 앞·뒤 면에 붙는다 (일반철도 곡선표)
         config.update(front['설정'])
-    if config.get('기둥방식') == '앞면':
+    if config.get('기둥방식') in ('앞면', '선로면'):
         for t in templates.values():
             if signrules.mount_of(t.name) != '벽':
                 for name, key in _plate_names(kind, t.name, signrules.mount_of(t.name)):
@@ -539,7 +542,8 @@ def sign_config(templates):
                     common = _common(rest)
                     if abs(_common(bridge) - (common if common > 0.005 else 0.0)) > 0.005:
                         plate['교량_기둥위'] = _common(bridge)
-                if common > 0.005:
+                # 음수(기둥 꼭대기보다 아래)는 선로면 방식만 (도시철도 곡선표). 다른 방식은 기둥 머리 캡 높이라 버린다
+                if common > 0.005 or (common < -0.005 and config.get('기둥방식') == '선로면'):
                     plate['기둥위'] = common
             if k != key and key in config['판'] and \
                     (config['판'][key]['폭'], config['판'][key]['높이']) == (w, h):
@@ -566,6 +570,29 @@ def _is_flag(template):
     """터널 템플릿에서 벽에 붙는 표지면이 없거나, 표지면이 벽과 직각(법선이 z)인가"""
     blocks = template.plate_blocks('표지면')
     return not blocks or abs(main_face(blocks)[0][2]) > 0.9
+
+
+def _facing_mount(templates, kind):
+    """기둥 판 이미지가 모두 선로(+x)를 보면 → {기둥방식 '선로면', 두께 = 이미지 면 - 기둥 면}, 아니면 None
+    (도시철도 곡선표: 기둥의 선로 쪽 면에 붙은 판)"""
+    thick = []
+    for t in templates.values():
+        mount = signrules.mount_of(t.name)
+        if mount == '벽':
+            continue
+        part, _ = next((p, q) for p, q in t.entries if p.role == '기둥')
+        radius = pole_size(part)[1] / 2
+        for name, _ in _plate_names(kind, t.name, mount):
+            blocks = t.plate_blocks(name)
+            if not blocks:
+                continue
+            normal, pts = main_face(blocks)
+            if normal[0] < 0.9:
+                return None
+            thick.append(round(max(p[0] for p in pts) - radius, 3))
+    if not thick:
+        return None
+    return {'기둥방식': '선로면', '두께': max(0.005, _common(thick))}
 
 
 def _side_mount(templates, kind):
