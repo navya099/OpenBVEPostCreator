@@ -3,8 +3,10 @@
 제너레이터의 build() 는 Sign 목록을 만들고(부수효과 없음), output_files() 가 그 목록으로
 이미지·오브젝트 CSV·.freeobj 구문을 만든다. UI(테이블·뷰포트)와 프로젝트 저장도 이 목록을 다룬다.
 """
+import dataclasses
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
+from enum import Enum
 
 KINDS = ('거리표', '곡선표', '기울기표')
 SOURCES = ('auto', 'edited', 'manual')   # 자동 생성 / 자동 생성 후 수정 / 사용자가 추가
@@ -65,8 +67,49 @@ class Sign:
         return (dx if self.x is None else self.x, dy if self.y is None else self.y)
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        """JSON 으로 쓸 수 있는 dict (params 안의 IPdata·VIPdata 등은 형식 이름을 붙여 보관)"""
+        data = {f.name: getattr(self, f.name) for f in dataclasses.fields(self)}
+        data['params'] = {k: _encode(v) for k, v in self.params.items()}
+        return data
 
     @classmethod
     def from_dict(cls, data: dict) -> 'Sign':
+        data = dict(data)
+        data['params'] = {k: _decode(v) for k, v in data.get('params', {}).items()}
         return cls(**data)
+
+
+def _types() -> dict:
+    """params 에 들어갈 수 있는 데이터 형식 (이름 → 클래스)"""
+    from curvepost.curve_util import CurveDirection
+    from model.curve.ipdata import IPdata
+    from model.grade.vipdata import VIPdata
+    return {c.__name__: c for c in (IPdata, VIPdata, CurveDirection)}
+
+
+def _encode(value):
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        if type(value).__name__ not in _types():
+            raise TypeError(f'저장할 수 없는 형식: {type(value).__name__}')
+        return {'__type__': type(value).__name__,
+                **{f.name: _encode(getattr(value, f.name)) for f in dataclasses.fields(value)}}
+    if isinstance(value, Enum):
+        return {'__type__': type(value).__name__, 'value': value.value}
+    if isinstance(value, (list, tuple)):
+        return [_encode(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _encode(v) for k, v in value.items()}
+    return value
+
+
+def _decode(value):
+    if isinstance(value, dict):
+        if '__type__' in value:
+            cls = _types()[value['__type__']]
+            if issubclass(cls, Enum):
+                return cls(value['value'])
+            return cls(**{k: _decode(v) for k, v in value.items() if k != '__type__'})
+        return {k: _decode(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_decode(v) for v in value]
+    return value

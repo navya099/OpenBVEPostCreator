@@ -20,9 +20,11 @@ class KMObjectBuilder:
       - 표지판은 운영측점 기준 interval 배수 지점에 [시작, 끝) 범위로 설치한다.
     """
     def __init__(self, start_block, last_block, structure_processor, alignmenttype, offset, interval,
-                 reverse_start, is_reverse, brokenchain=0.0):
+                 reverse_start, is_reverse, brokenchain=0.0, reverse_end=None):
         self.start_block = start_block
         self.last_block = last_block
+        # 역방향 기준 설계 끝 측점 (구간만 생성할 때도 노선 끝 기준). 없으면 last_block
+        self.reverse_end = last_block if reverse_end is None else reverse_end
         self.structure_processor = structure_processor
         self.alignmenttype = alignmenttype
         self.offset = offset
@@ -37,7 +39,7 @@ class KMObjectBuilder:
 
         if self.is_reverse:#역방향
             #구조물 측점 역방향을 after에 적용
-            self.structure_processor.apply_after_station_to_structure(self.reverse_start, self.last_block)
+            self.structure_processor.apply_after_station_to_structure(self.reverse_start, self.reverse_end)
             # 구조물 측점 시작 끝은 역방향에서는 반대임 뒤짒기
             self.structure_processor.reverse()
 
@@ -58,14 +60,14 @@ class KMObjectBuilder:
     def to_label(self, design_sta):
         """설계측점 → 운영측점"""
         if self.is_reverse:
-            return StationManager.to_reverse_station(self.last_block, self.reverse_start, design_sta)
+            return StationManager.to_reverse_station(self.reverse_end, self.reverse_start, design_sta)
         return design_sta + self.brokenchain
 
     def to_design(self, label_sta):
         """운영측점 → 설계측점 (to_label의 역변환)"""
         if self.is_reverse:
             # 역변환 공식이 자기 자신과 같다
-            return StationManager.to_reverse_station(self.last_block, self.reverse_start, label_sta)
+            return StationManager.to_reverse_station(self.reverse_end, self.reverse_start, label_sta)
         return label_sta - self.brokenchain
 
     def create_station_data(self, label_sta):

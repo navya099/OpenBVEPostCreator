@@ -23,14 +23,15 @@ class CurveGenerator(BaseObjectGenerator):
         ipdatas = builder.build(prepared)
 
         # object데이터 빌드
-        self.processor = CurveProcessor(self.source_directory, self.work_directory,
-                                   self.state.target_directory, self.state.alignment_type, self.state.offset,
-                                   self.state.start_index, self.log)
-        return self.processor.plan(self.start_sta, self.end_sta, ipdatas, self.structure_processor,
-                               stations=self.station_mapper())
+        return self.make_processor().plan(self.start_sta, self.end_sta, ipdatas, self.structure_processor,
+                                                stations=self.station_mapper())
+
+    def make_processor(self):
+        return CurveProcessor(self.source_directory, self.work_directory, self.state.target_directory,
+                  self.state.alignment_type, self.state.offset, self.state.start_index, self.log)
 
     def output_files(self, signs):
-        objectdatas = self.processor.render(signs)
+        objectdatas = self.make_processor().render(signs)
         output_manager = self.create_output_manager(CURVEOutputManager)
 
         self.log("파일 저장 중...")

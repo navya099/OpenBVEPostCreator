@@ -8,6 +8,7 @@ class AppState:
     start_station: float = 0.0
     end_station: float = 0.0
     reverse_start: float = 0.0
+    reverse_end: float | None = None    # 역방향 기준 설계 끝 측점 (reverse_start 와 짝). None 이면 end_station
     is_reverse: bool = False
     brokenchain: float = 0.0
     isbrokenchain: bool = False

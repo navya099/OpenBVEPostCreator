@@ -25,6 +25,7 @@ class KMGenerator(BaseObjectGenerator):
             reverse_start=self.state.reverse_start,
             is_reverse=self.state.is_reverse,
             brokenchain=self.brokenchain,
+            reverse_end=self.reverse_end,
         )
         return [Sign('거리표', station=stadata.origin_sta, label_station=stadata.after_sta,
                      point=post_type, structure=structure)
