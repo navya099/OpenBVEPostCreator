@@ -29,9 +29,11 @@
                     ``두께`` 와 (기둥 지름 + 2×``기둥여유``) 중 큰 값 — 판이 기둥을 감싼다.
     교량 (기둥측면): 쌓는 방식은 같고, 판의 기둥 쪽 끝을 기둥 뒷면(선로 반대쪽)에 맞춰 선로 쪽으로 내민다.
                     판 설정에 ``"교량_가운데": true`` 면 교량에서도 기둥 축 가운데 (준고속 km표).
-    기둥 앞면 (``"기둥방식": "앞면"``, 기울기표 토공·교량): 얇은 판(``두께``)을 기둥 앞(-z) 에 붙인다.
-                    판 뒷면이 기둥 앞면에서 ``기둥_판_간격`` 떨어지고, 판의 기둥 쪽 끝은 기둥 뒷면에 맞춰
-                    선로 쪽으로 내민다. 꼭대기부터 ``간격`` 을 두고 아래로 쌓는다.
+    기둥 앞면 (``"기둥방식": "앞면"``, 기울기표·일반철도 곡선표): 얇은 판(``두께``)을 기둥 앞(-z) 에 붙인다
+                    (이미지가 뒤를 보는 판은 기둥 뒤 +z). 판 뒷면이 기둥 면에서 ``기둥_판_간격`` 떨어지고,
+                    판의 기둥 쪽 끝은 기둥 뒷면에 맞춰 선로 쪽으로 내민다 (판 설정 ``가운데`` 면 기둥 가운데).
+                    꼭대기(+ 판 설정 ``기둥위``, 교량은 ``교량_기둥위`` 가 있으면 그 값)부터 ``간격`` 을 두고 아래로 쌓는다.
+    표지판 설정 ``판`` 에 없는 판은 붙이지 않는다 (일반철도 곡선표: 표지면 없이 반경판만).
     터널 (벽):     원점 = 벽에 붙은 표지면의 판 중심. 표지면은 뒷면이 벽에 닿고 선로를 본다.
                     나머지 판(반경판·기울기판)은 표지면 위 ``벽_반경판_간격``(또는 ``벽_위판_간격``) 에
                     벽과 직각으로 선로 쪽에 내민다.
@@ -123,7 +125,8 @@ def auto_layout(template_name: str, spec: dict, config: dict) -> list[dict]:
     rule = PLATE_RULES.get(config.get('종류', '곡선표'))
     if rule is None:
         raise ValueError(f'표지판 종류 규칙이 없습니다: {config.get("종류")}')
-    plates = rule(kind)
+    # 표지판 설정에 없는 판은 붙이지 않는다 (일반철도 곡선표는 반경판만)
+    plates = [p for p in rule(kind) if p[1] in config['판'] or f'{p[1]}_벽' in config['판']]
     mount = mount_of(template_name)
     toward = TOWARD_TRACK
     if mount == '벽' and config.get('벽방식') == 'V':
@@ -159,15 +162,21 @@ def _on_pole(plates, toward, pole, config, mount):
     front = config.get('기둥방식') == '앞면'
     if front:   # 기둥 앞(-z)에 붙는 얇은 판
         thickness = config['두께']
-    z = base[2] - (diameter / 2 + config.get('기둥_판_간격', 0.0) + thickness / 2 if front else 0.0)
+    z_off = diameter / 2 + config.get('기둥_판_간격', 0.0) + thickness / 2 if front else 0.0
     out = []
     y = base[1] + pole['높이']
     for n, (name, key, image_side) in enumerate(plates):
         key = plate_key(config, key, mount)
         w, h = config['판'][key]['폭'], config['판'][key]['높이']
-        if n == 0:   # 맨 위 판이 기둥 꼭대기보다 솟는 높이
-            y += config['판'][key].get('기둥위', 0.0)
-        centred = not front and (mount == '기둥중앙' or config['판'][key].get('교량_가운데'))
+        if n == 0:   # 맨 위 판이 기둥 꼭대기보다 솟는 높이 (교량은 교량_기둥위가 있으면 그 값)
+            spec = config['판'][key]
+            y += spec.get('교량_기둥위', spec.get('기둥위', 0.0)) if mount == '기둥측면' else spec.get('기둥위', 0.0)
+        if front:   # 이미지가 뒤를 보는 판은 기둥 뒤(+z)에 붙는다
+            centred = config['판'][key].get('가운데', False)
+            z = base[2] + (z_off if image_side == '뒤' else -z_off)
+        else:
+            centred = mount == '기둥중앙' or config['판'][key].get('교량_가운데')
+            z = base[2]
         x = base[0] + (0.0 if centred else toward * (w / 2 - diameter / 2))
         out.append(_item(name, key, (x, y - h / 2, z), (0, 180 if image_side == '뒤' else 0, 0), thickness))
         y -= h + config.get('간격', 0.0)

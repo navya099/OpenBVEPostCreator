@@ -245,6 +245,8 @@ def split(directory):
         if name.split('_')[0] not in SIGN_TYPES:
             continue
         blocks = parse_blocks(path)
+        if not any(b.vertices for b in blocks):   # 빈 템플릿 (일반철도 CP·PC): 통짜 CSV 그대로 둔다
+            continue
         roles = classify(blocks, wall=signrules.mount_of(name) == '벽')
         sign_texture = f'{name.split("_")[0]}.png'
         entries = []
@@ -364,7 +366,7 @@ def sign_config(templates):
                 sizes.setdefault(key, {}).setdefault(v['크기'], []).append(t.name)
                 if mount != '벽':
                     top = t.pole_top()
-                    above.setdefault(key, []).append(round(_box(blocks)[1][1] - top, 3))
+                    above.setdefault(key, []).append((mount, round(_box(blocks)[1][1] - top, 3)))
                 continue
             if kind == '거리표' and mount == '벽':
                 continue
@@ -373,6 +375,20 @@ def sign_config(templates):
                 box = _box(blocks)
                 centred.setdefault(key, []).append(abs(box[0][0] + box[0][1]) / 2 < 0.01)
     config = dict(SIGN_DEFAULTS[kind])
+    side = _side_material(templates)
+    if side:
+        config['옆면'] = side
+    front = _front_mount(templates, kind) if '기둥방식' not in config else None
+    if front:   # 판이 기둥 축에서 벗어나 기둥 앞·뒤 면에 붙는다 (일반철도 곡선표)
+        config.update(front['설정'])
+    if config.get('기둥방식') == '앞면':
+        for t in templates.values():
+            if signrules.mount_of(t.name) != '벽':
+                for name, key in _plate_names(kind, t.name, signrules.mount_of(t.name)):
+                    blocks = t.plate_blocks(name)
+                    if blocks:   # 맨 위 판만
+                        above.setdefault(key, []).append((signrules.mount_of(t.name), round(_box(blocks)[1][1] - t.pole_top(), 3)))
+                        break
     if True in v_found:     # 벽 V 자
         config['벽방식'] = 'V'
         config['벽_간격'] = _common(v['간격'] for v in v_found[True])
@@ -394,8 +410,18 @@ def sign_config(templates):
                 plate['뒷면'] = back
             if centred.get(k) and all(centred[k]):
                 plate['교량_가운데'] = True
-            if above.get(k) and _common(above[k]) > 0.005:
-                plate['기둥위'] = _common(above[k])
+            if front and front['가운데'].get(k) and all(front['가운데'][k]):
+                plate['가운데'] = True
+            if above.get(k):   # 구조물마다 다르면 교량 값은 따로 (일반철도 곡선표)
+                common = _common(v for _, v in above[k])
+                bridge = [v for m, v in above[k] if m == '기둥측면']
+                rest = [v for m, v in above[k] if m != '기둥측면']
+                if bridge and rest and _common(bridge) != _common(rest):
+                    common = _common(rest)
+                    if abs(_common(bridge) - (common if common > 0.005 else 0.0)) > 0.005:
+                        plate['교량_기둥위'] = _common(bridge)
+                if common > 0.005:
+                    plate['기둥위'] = common
             if k != key and key in config['판'] and \
                     (config['판'][key]['폭'], config['판'][key]['높이']) == (w, h):
                 continue    # 벽 판이 기둥 판과 같은 크기면 따로 두지 않는다
@@ -405,6 +431,43 @@ def sign_config(templates):
         first = next(p for p in config['판'].values())
         config['판']['받침'] = {'폭': first['폭'], '높이': first['높이'], '텍스처': body, '뒷면': body}
     return config, sizes
+
+
+def _side_material(templates):
+    """판 옆면 재질: 원래 표지판 블록에 Aluminum.jpg 가 있으면 None (기본값), 없으면 이미지가 아닌 가장 흔한 텍스처"""
+    textures = [b.texture for t in templates.values() for b in t.sign_blocks if b.texture and b.vertices]
+    images = {t.sign_texture for t in templates.values()} | set(IMAGE_LABELS)
+    if not textures or 'Aluminum.jpg' in textures:
+        return None
+    others = [x for x in textures if x not in images]
+    return _common(others) if others else None
+
+
+def _front_mount(templates, kind):
+    """기둥 표지판이 모두 기둥 축에서 벗어나 기둥 앞·뒤 면에 붙어 있으면 그 치수, 아니면 None
+    → {'설정': {기둥방식, 두께, 기둥_판_간격}, '가운데': {판 설정 이름: [판이 기둥 가운데인가]}}"""
+    thick, gaps, centred = [], [], {}
+    for t in templates.values():
+        mount = signrules.mount_of(t.name)
+        if mount == '벽':
+            continue
+        part, _ = next((p, q) for p, q in t.entries if p.role == '기둥')
+        radius = pole_size(part)[1] / 2
+        box = _box([b for b in t.sign_blocks if b.vertices])
+        near = min(abs(box[2][0]), abs(box[2][1]))
+        if box[2][0] < 0 < box[2][1]:    # 판이 기둥 축을 지난다 → 기둥을 감싸는 방식
+            return None
+        thick.append(round(box[2][1] - box[2][0], 3))
+        gaps.append(round(near - radius, 3))
+        for name, key in _plate_names(kind, t.name, mount):
+            blocks = t.plate_blocks(name)
+            if blocks:
+                b = _box(blocks)
+                centred.setdefault(key, []).append(abs(b[0][0] + b[0][1]) / 2 < 0.01)
+    if not thick:
+        return None
+    return {'설정': {'기둥방식': '앞면', '두께': _common(thick), '기둥_판_간격': max(0.0, _common(gaps))},
+            '가운데': centred}
 
 
 def _mean(values, digits=1):
