@@ -485,16 +485,17 @@ def sign_config(templates):
     side = _side_material(templates)
     if side:
         config['옆면'] = side
-    facing = _facing_mount(templates, kind) if '기둥방식' not in config else None
+    # 선로면·옆 방식은 기본값(기울기표 앞면)보다 원래 메시를 따른다
+    facing = _facing_mount(templates, kind) if config.get('기둥방식') in (None, '앞면') else None
     if facing:   # 판이 기둥의 선로 쪽 면에 붙어 선로를 본다 (도시철도 곡선표)
         config.update(facing)
-    side = _side_mount(templates, kind) if '기둥방식' not in config else None
+    side = _side_mount(templates, kind) if config.get('기둥방식') in (None, '앞면') and not facing else None
     if side:   # 판이 기둥 옆에 떨어져 축 평면에 선다 (도시철도 거리표)
         config.update(side)
     front = _front_mount(templates, kind) if '기둥방식' not in config else None
     if front:   # 판이 기둥 축에서 벗어나 기둥 앞·뒤 면에 붙는다 (일반철도 곡선표)
         config.update(front['설정'])
-    if config.get('기둥방식') in ('앞면', '선로면'):
+    if config.get('기둥방식') in ('앞면', '선로면', '옆'):
         for t in templates.values():
             if signrules.mount_of(t.name) != '벽':
                 for name, key in _plate_names(kind, t.name, signrules.mount_of(t.name)):
@@ -543,12 +544,17 @@ def sign_config(templates):
                     if abs(_common(bridge) - (common if common > 0.005 else 0.0)) > 0.005:
                         plate['교량_기둥위'] = _common(bridge)
                 # 음수(기둥 꼭대기보다 아래)는 선로면 방식만 (도시철도 곡선표). 다른 방식은 기둥 머리 캡 높이라 버린다
-                if common > 0.005 or (common < -0.005 and config.get('기둥방식') == '선로면'):
+                if common > 0.005 or (common < -0.005 and config.get('기둥방식') in ('선로면', '옆')):
                     plate['기둥위'] = common
-            if k != key and key in config['판'] and \
-                    (config['판'][key]['폭'], config['판'][key]['높이']) == (w, h):
+            pole_key = k[:-len('_벽')] if k.endswith('_벽') else k
+            if k != pole_key and pole_key in config['판'] and \
+                    (config['판'][pole_key]['폭'], config['판'][pole_key]['높이']) == (w, h):
                 continue    # 벽 판이 기둥 판과 같은 크기면 따로 두지 않는다
             config['판'][k] = plate
+    flipped = _flipped_images(templates, kind)
+    for k, plate in config['판'].items():
+        if flipped.get(k) and all(flipped[k]):   # 이미지가 규칙과 반대 면 (도시철도 기울기판: 뒤 +z)
+            plate['뒤집기'] = True
     if v_found:
         body = _common(v['받침재질'] for vs in v_found.values() for v in vs)
         first = next(p for p in config['판'].values())
@@ -564,6 +570,23 @@ def _side_material(templates):
         return None
     others = [x for x in textures if x not in images]
     return _common(others) if others else None
+
+
+def _flipped_images(templates, kind):
+    """{판 설정 이름: [이미지가 규칙이 정한 면(앞 -z / 뒤 +z)의 반대인가]} — 한쪽 면에만 이미지가 있는 판만"""
+    out = {}
+    for t in templates.values():
+        mount = signrules.mount_of(t.name)
+        sides = {name: side for name, _, side in signrules.PLATE_RULES[kind](t.name.split('_')[0])}
+        for name, key in _plate_names(kind, t.name, mount):
+            blocks = t.plate_blocks(name)
+            if not blocks or name not in sides:
+                continue
+            signs = {n[2] > 0 for n, _, _ in _faces(blocks) if abs(n[2]) > 0.9}
+            if len(signs) != 1:
+                continue
+            out.setdefault(key, []).append(signs.pop() != (sides[name] == '뒤'))
+    return out
 
 
 def _is_flag(template):
@@ -611,13 +634,16 @@ def _side_mount(templates, kind):
                 continue
             normal, _ = main_face(blocks)
             box = _box(blocks)
-            if abs(normal[2]) < 0.9 or box[0][0] <= radius:
+            if abs(normal[2]) < 0.9 or box[0][0] < radius - 0.005:   # 기둥 면에 닿은 판까지 (도시철도 기울기판)
                 return None
             thick.append(round(box[2][1] - box[2][0], 3))
-            gaps.append(round(box[0][0] - radius, 3))
+            gaps.append(max(0.0, round(box[0][0] - radius, 3)))
     if not thick:
         return None
-    return {'기둥방식': '옆', '두께': _common(thick), '기둥_판_간격': _common(gaps)}
+    out = {'기둥방식': '옆', '기둥_판_간격': _common(gaps)}
+    if _common(thick) > 0:   # 앞·뒤 모두 이미지일 때만 두께를 잰다 (한쪽 이미지면 기본값)
+        out['두께'] = _common(thick)
+    return out
 
 
 def _front_mount(templates, kind):

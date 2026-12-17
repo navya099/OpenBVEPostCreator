@@ -33,6 +33,7 @@
                     (이미지가 뒤를 보는 판은 기둥 뒤 +z). 판 뒷면이 기둥 면에서 ``기둥_판_간격`` 떨어지고,
                     판의 기둥 쪽 끝은 기둥 뒷면에 맞춰 선로 쪽으로 내민다 (판 설정 ``가운데`` 면 기둥 가운데).
                     꼭대기(+ 판 설정 ``기둥위``, 교량은 ``교량_기둥위`` 가 있으면 그 값)부터 ``간격`` 을 두고 아래로 쌓는다.
+    판 설정 ``"뒤집기": true`` 면 이미지 면을 규칙과 반대로 (도시철도 기울기판: 뒤 +z 만 이미지).
     표지판 설정 ``판`` 에 없는 판은 붙이지 않는다 (일반철도 곡선표: 표지면 없이 반경판만).
     터널 (벽):     원점 = 벽에 붙은 표지면의 판 중심. 표지면은 뒷면이 벽에 닿고 선로를 본다.
                     나머지 판(반경판·기울기판)은 표지면 위 ``벽_반경판_간격``(또는 ``벽_위판_간격``) 에
@@ -135,6 +136,10 @@ def auto_layout(template_name: str, spec: dict, config: dict) -> list[dict]:
     # 표지판 설정에 없는 판은 붙이지 않는다 (일반철도 곡선표는 반경판만)
     plates = [p for p in rule(kind) if p[1] in config['판'] or f'{p[1]}_벽' in config['판']]
     mount = mount_of(template_name)
+    # 판 설정 "뒤집기": 이미지가 규칙과 반대 면 (도시철도 기울기판은 뒤 +z)
+    plates = [(name, key, {'앞': '뒤', '뒤': '앞'}[side])
+              if config['판'].get(plate_key(config, key, mount), {}).get('뒤집기') else (name, key, side)
+              for name, key, side in plates]
     toward = TOWARD_TRACK
     if mount == '벽' and config.get('벽방식') == 'V':
         return _wall_v(plates, toward, config, mount)

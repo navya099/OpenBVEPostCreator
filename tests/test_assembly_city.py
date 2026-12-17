@@ -1,10 +1,10 @@
-"""도시철도 조립식 템플릿 — 거리표: 기둥 옆에 떨어져 서는 판, 터널은 벽에서 직각으로 내민 판.
+"""도시철도 조립식 템플릿 — 거리표: 기둥 옆에 떨어져 서는 판, 터널은 벽에서 직각으로 내민 판. 기울기표: 같은 방식, 이미지는 뒤(+z).
 곡선표: 기둥의 선로 쪽 면에 붙어 선로를 보는 판, 속도제한표는 곡선표 원점 기준 CSV 로 뒤에 붙는다."""
 import os
 
 import pytest
 
-from config import CURVE_PATHS, KM_PATHS
+from config import CURVE_PATHS, GRADE_PATHS, KM_PATHS
 from infrastructure import assembly
 from infrastructure.csvmanager import CSVManager
 from tests.test_assembly import _box, _by_name, _image_normal
@@ -92,3 +92,36 @@ def test_speed_limit_sign_keeps_position_relative_to_curve_sign(structure, tmp_p
     lines = open(out, encoding='utf-8').readlines()
     sign, speed = _centre(lines, 'SP.png'), _centre(lines, 'R.png')
     assert [speed[k] - sign[k] for k in range(3)] == pytest.approx([0.125, 0.457, 0.0], abs=0.001)
+
+
+# ---- 기울기표: VIP 기울기판 하나, 이미지는 뒤(+z) 한쪽 ----
+
+GRADE = os.path.join(GRADE_PATHS.source_root, '도시철도')
+GRADE_IMAGE = 'VIP_기울기표.png'
+
+
+def test_grade_templates_are_assembled():
+    assert sorted(assembly.load_assembly(GRADE)) == [f'VIP_{s}용' for s in ('교량', '터널', '토공')]
+    assert sorted(f[:-4] for f in os.listdir(GRADE) if f.endswith('.csv')) == \
+        sorted(f'{k}_{s}용' for k in ('BVC', 'EVC') for s in ('토공', '교량', '터널'))
+    config = assembly.load_sign_config(GRADE)
+    assert config['기둥방식'] == '옆' and config['벽방식'] == '깃발'
+    assert set(config['판']) == {'기울기판'} and config['판']['기울기판']['뒤집기']
+
+
+@pytest.mark.parametrize('template', ['VIP_토공용', 'VIP_교량용'])
+def test_grade_plate_beside_pole_image_back(template):
+    """0.238×0.15 기울기판이 기둥 면에 닿아 선로 쪽으로, 위 끝 = 기둥 꼭대기 - 0.02, 이미지는 뒤(+z)"""
+    placed = _by_name(assembly.place(GRADE, template))
+    radius = next(e['지름'] for e in assembly.load_assembly(GRADE)[template]['부품'] if e['이름'] == '기둥') / 2
+    box = _box(placed['기울기판'].lines)
+    assert box[0] == pytest.approx((radius, radius + 0.238))
+    assert box[1][1] == pytest.approx(placed['기둥'].points['상단'][1] - 0.02)
+    assert _image_normal(placed['기울기판'], GRADE_IMAGE) == {(0.0, 0.0, 1.0)}
+
+
+def test_grade_tunnel_flag_image_back():
+    placed = _by_name(assembly.place(GRADE, 'VIP_터널용'))
+    box = _box(placed['기울기판'].lines)
+    assert box[0] == pytest.approx((0.0, 0.238)) and box[1] == pytest.approx((-0.075, 0.075))
+    assert _image_normal(placed['기울기판'], GRADE_IMAGE) == {(0.0, 0.0, 1.0)}
