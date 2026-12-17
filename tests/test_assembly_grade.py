@@ -84,3 +84,45 @@ def test_template_coordinates_near_pole():
 def test_grade_rule_plates():
     assert signrules.grade_plates('VIP') == [('기울기판', '기울기판', '앞'), ('표지면', '표지면', '앞')]
     assert signrules.grade_plates('BVC') == [('표지면', '표지면', '앞')]
+
+
+# ---- 일반철도 기울기표: VIP 기울기판 하나 (BVC·EVC 는 빈 통짜 CSV) ----
+
+GENERAL = os.path.join(GRADE_PATHS.source_root, '일반철도')
+GENERAL_TEMPLATES = [f'VIP_{s}용' for s in ('토공', '교량', '터널')]
+
+
+def test_general_templates_are_assembled():
+    assert sorted(assembly.load_assembly(GENERAL)) == sorted(GENERAL_TEMPLATES)
+    assert sorted(f[:-4] for f in os.listdir(GENERAL) if f.endswith('.csv')) == \
+        sorted(f'{k}_{s}용' for k in ('BVC', 'EVC') for s in ('토공', '교량', '터널'))
+    config = assembly.load_sign_config(GENERAL)
+    assert set(config['판']) == {'기울기판', '기울기판_벽'} and config['벽방식'] == '깃발'
+
+
+@pytest.mark.parametrize('template', GENERAL_TEMPLATES[:2])
+def test_general_vip_on_pole_front(template):
+    """기울기판(0.5×0.4) 하나가 기둥 앞(-z) 에 붙어 선로 쪽으로 내민다. 위 끝 = 기둥 꼭대기."""
+    placed = _by_name(assembly.place(GENERAL, template))
+    assert {n for n, p in placed.items() if p.part == '생성:판'} == {'기울기판'}
+    radius = next(e['지름'] for e in assembly.load_assembly(GENERAL)[template]['부품'] if e['이름'] == '기둥') / 2
+    box = _box(placed['기울기판'].lines)
+    assert box[0] == pytest.approx((-radius, 0.5 - radius))
+    assert box[1][1] == pytest.approx(placed['기둥'].points['상단'][1])
+    assert box[2][1] == pytest.approx(-radius)
+    assert _image_normal(placed['기울기판'], GRADE_IMAGE) == {(0.0, 0.0, -1.0)}
+    textures = {ln.split(',')[1].strip() for ln in assembly.assemble_lines(GENERAL, template)
+                if ln.lower().startswith('loadtexture')}
+    assert GRADE_IMAGE in textures and assembly.SIGN_TEXTURE not in textures
+
+
+def test_general_vip_tunnel_flag():
+    """터널: 벽에 붙는 표지면 없이 기울기판이 벽과 직각으로 선로 쪽에 내민다 (벽기울기만큼 기운다).
+    원점 = 벽 위 점, 판의 벽 쪽 끝 가운데 = 표지면위치."""
+    spec = assembly.load_assembly(GENERAL)['VIP_터널용']
+    placed = _by_name(assembly.place(GENERAL, 'VIP_터널용'))
+    assert set(placed) == {'기울기판'} and spec['벽기울기'] == pytest.approx(5.5)
+    xs = [v[0] for v in _vertices(placed['기울기판'].lines)]
+    assert min(xs) == pytest.approx(spec['표지면위치'][0], abs=0.01) and max(xs) > 0.2
+    normal = _image_normal(placed['기울기판'], GRADE_IMAGE)
+    assert normal == {(0.0, 0.0, -1.0)}

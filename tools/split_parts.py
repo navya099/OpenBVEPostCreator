@@ -342,6 +342,27 @@ def wall_mount(template, thickness):
     return [round(centre[k] - normal[k] * thickness / 2, 4) for k in range(3)], tilt
 
 
+def flag_mount(blocks, thickness):
+    """벽과 직각으로 내민 판(깃발) 이미지 면 → (판 무리의 벽 쪽 끝 가운데, 벽기울기°)
+
+    판 면 위에서 외접 사각형이 가장 작은 각이 기울기. 벽 쪽(x 최소) 끝 가운데에서
+    면 법선 반대로 두께/2 들어간 점이 기준점이다.
+    """
+    normal, pts = main_face(blocks)
+    best = None
+    for step in range(-150, 151):
+        a = math.radians(step / 10)
+        us = [p[0] * math.cos(a) + p[1] * math.sin(a) for p in pts]
+        vs = [-p[0] * math.sin(a) + p[1] * math.cos(a) for p in pts]
+        area = (max(us) - min(us)) * (max(vs) - min(vs))
+        if best is None or area < best[0] - 1e-12:
+            best = (area, a, min(us), (min(vs) + max(vs)) / 2)
+    _, a, u, v = best
+    z = sum(p[2] for p in pts) / len(pts) - normal[2] * thickness / 2
+    point = [u * math.cos(a) - v * math.sin(a), u * math.sin(a) + v * math.cos(a), z]
+    return [round(c, 4) for c in point], round(math.degrees(a), 1)
+
+
 def sign_config(templates):
     """원래 메시에서 판 크기를 뽑아 표지판 설정을 만든다 (판마다 가장 흔한 크기)
 
@@ -389,6 +410,9 @@ def sign_config(templates):
                     if blocks:   # 맨 위 판만
                         above.setdefault(key, []).append((signrules.mount_of(t.name), round(_box(blocks)[1][1] - t.pole_top(), 3)))
                         break
+    walls = [t for t in templates.values() if signrules.mount_of(t.name) == '벽']
+    if kind != '거리표' and walls and all(not t.plate_blocks('표지면') for t in walls):
+        config['벽방식'] = '깃발'   # 벽에 붙는 표지면 없이 판만 벽과 직각으로 (일반철도 기울기표 터널)
     if True in v_found:     # 벽 V 자
         config['벽방식'] = 'V'
         config['벽_간격'] = _common(v['간격'] for v in v_found[True])
@@ -539,6 +563,13 @@ def _base_spec(template, config):
         if config.get('벽방식') == 'V':   # 원점 = 벽 (x 최소) 위 외곽 가운데 높이
             box = _box([b for b in template.blocks if b.vertices])
             return {'부품': []}, [box[0][0], (box[1][0] + box[1][1]) / 2, (box[2][0] + box[2][1]) / 2]
+        if config.get('벽방식') == '깃발':   # 원점 = 벽 위 외곽 가운데, 판 무리의 벽 쪽 끝은 표지면위치
+            box = _box([b for b in template.blocks if b.vertices])
+            wall = [box[0][0], (box[1][0] + box[1][1]) / 2, (box[2][0] + box[2][1]) / 2]
+            name = next(n for n, _ in _plate_names(config['종류'], template.name, '벽')
+                        if template.plate_blocks(n))
+            root, tilt = flag_mount(template.plate_blocks(name), config['벽두께'])
+            return {'벽기울기': tilt, '표지면위치': [round(r - w, 4) for r, w in zip(root, wall)], '부품': []}, wall
         root, tilt = wall_mount(template, config['벽두께'])
         if config.get('벽원점') == '벽':   # 원점 = 벽 (x 최소) 위 외곽 가운데, 표지면 중심은 표지면위치
             box = _box([b for b in template.blocks if b.vertices])

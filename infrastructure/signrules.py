@@ -41,6 +41,9 @@
                     원래 메시 그대로 벽 위 외곽 가운데가 원점이라 VIP·BVC·EVC 높이 관계가 유지된다).
                     템플릿의 ``벽기울기``(도) 만큼 표지면 중심을 축으로 전체를 기울인다
                     (위가 선로에서 멀어지는 쪽이 +).
+    터널 깃발 (``"벽방식": "깃발"``, 일반철도 기울기표): 벽에 붙는 표지면 없이 판들이 모두 벽과 직각으로
+                    선로 쪽에 내민다. 원점 = 벽 위 점, 템플릿 ``표지면위치`` = 판 무리의 벽 쪽 끝 가운데,
+                    ``벽기울기`` 만큼 그 점을 축으로 기운다. 판 두께 ``벽두께``.
     기둥 V자 (``"기둥방식": "V"``, 일반철도 거리표): 같은 V 자 머리가 기둥을 감싼다. 받침 뒷면이 기둥 축에서
                     ``V_뒤`` 뒤, 받침 두께 ``V_받침``. 판 설정 ``기둥위`` 만큼 기둥 꼭대기보다 솟는다.
     터널 V자 (``"벽방식": "V"``, 거리표): 원점 = 벽 위 표지 가운데 높이. 벽에서 ``벽_간격`` 만큼 받침(판 설정
@@ -131,6 +134,8 @@ def auto_layout(template_name: str, spec: dict, config: dict) -> list[dict]:
     toward = TOWARD_TRACK
     if mount == '벽' and config.get('벽방식') == 'V':
         return _wall_v(plates, toward, config, mount)
+    if mount == '벽' and config.get('벽방식') == '깃발':
+        return _wall_flags(plates, toward, spec.get('벽기울기', 0.0), config, mount, spec.get('표지면위치', (0, 0, 0)))
     if mount == '벽':
         return _wall(plates, toward, spec.get('벽기울기', 0.0), config, mount, spec.get('표지면위치', (0, 0, 0)))
     pole = next((e for e in spec['부품'] if e.get('생성') == '기둥'), None)
@@ -202,6 +207,23 @@ def _wall(plates, toward, tilt_degrees, config, mount, base=(0, 0, 0)):
         out.append(_item(name, key, _add(base, _apply(tilt_m, local)), (0, 180 if image_side == '뒤' else 0, tilt),
                          thickness))
         y += h + config.get('간격', 0.0)
+    return out
+
+
+def _wall_flags(plates, toward, tilt_degrees, config, mount, base=(0, 0, 0)):
+    """벽에 붙는 표지면 없이 판들이 모두 벽과 직각으로 선로 쪽에 내민다 (일반철도 기울기표 터널).
+    base (템플릿 "표지면위치", 없으면 원점) = 판 무리의 벽 쪽 끝 가운데. 위에서부터 ``간격`` 을 두고 쌓는다."""
+    tilt = toward * tilt_degrees
+    tilt_m = rotation_z(math.radians(tilt))
+    keys = [plate_key(config, key, mount) for _, key, _ in plates]
+    heights = [config['판'][k]['높이'] for k in keys]
+    y = (sum(heights) + config.get('간격', 0.0) * (len(keys) - 1)) / 2
+    out = []
+    for (name, _, image_side), key, h in zip(plates, keys, heights):
+        local = (toward * config['판'][key]['폭'] / 2, y - h / 2, 0.0)
+        out.append(_item(name, key, _add(tuple(base), _apply(tilt_m, local)),
+                         (0, 180 if image_side == '뒤' else 0, tilt), config['벽두께']))
+        y -= h + config.get('간격', 0.0)
     return out
 
 
