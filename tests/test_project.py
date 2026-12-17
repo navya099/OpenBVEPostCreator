@@ -165,3 +165,21 @@ def test_reverse_section_uses_line_end(tmp_path):
     assert part and all(whole[s.station] == s.label_station for s in part)
     # 노선 끝(91650) 의 운영측점이 reverse_start
     assert all(s.label_station == pytest.approx(1000.0 + 91650 - s.station) for s in part)
+
+
+def test_update_point_and_station_rules():
+    p = Project(signs=[Sign('곡선표', station=1000, label_station=1500, point='SP')])
+    sid = p.signs[0].id
+    p.update_sign(sid, station=1010)
+    assert p.signs[0].label_station == 1510
+    p.update_sign(sid, point='PC')
+    assert (p.signs[0].point, p.signs[0].design_point) == ('PC', 'PC')
+    with pytest.raises(ValueError):
+        p.update_sign(sid, point='BVC')
+    with pytest.raises(ValueError):
+        p.update_sign(sid, structure='하천')
+
+    p.settings.is_reverse = True          # 역방향: 운영 PS 자리는 설계 SP 템플릿, 측점 글자는 반대로
+    p.update_sign(sid, point='PS', station=1000)
+    s = p.signs[0]
+    assert (s.point, s.design_point, s.label_station) == ('PS', 'SP', 1520)

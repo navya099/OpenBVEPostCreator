@@ -6,3 +6,6 @@ pillow
 matplotlib
 numpy
 pytest
+PySide6
+pyqtgraph
+pytest-qt
