@@ -77,3 +77,48 @@ def test_template_coordinates_near_pole():
     for template in TEMPLATES:
         verts = [v for p in assembly.place(KM, template) for v in _vertices(p.lines)]
         assert max(abs(c) for v in verts for c in (v[0], v[2])) < 1.0, template
+
+
+# ---- 일반철도 거리표: 기둥을 감싸는 V 자 머리 ----
+
+GENERAL = os.path.join(KM_PATHS.source_root, '일반철도')
+
+
+def test_general_templates_are_assembled():
+    assert sorted(assembly.load_assembly(GENERAL)) == sorted(TEMPLATES)
+    assert not [f for f in os.listdir(GENERAL) if f.endswith('.csv')]
+    config = assembly.load_sign_config(GENERAL)
+    assert config['기둥방식'] == 'V' and config['벽방식'] == 'V'
+
+
+@pytest.mark.parametrize('template', [t for t in TEMPLATES if not t.endswith('터널용')])
+def test_general_pole_v_head(template):
+    """V 자 머리가 기둥을 감싼다: 받침은 기둥 뒤(선로 반대쪽), 꼭짓점은 선로(+x) 쪽.
+    km표 는 기둥 꼭대기보다 0.1m 솟고 m표 는 꼭대기에 맞춘다."""
+    kind = template.split('_')[0]
+    config = assembly.load_sign_config(GENERAL)
+    placed = _by_name(assembly.place(GENERAL, template))
+    assert {n for n, p in placed.items() if p.part == '생성:판'} == {'받침', '표지면_앞', '표지면_뒤'}
+    pole = placed['기둥']
+    radius = next(e['지름'] for e in assembly.load_assembly(GENERAL)[template]['부품'] if e['이름'] == '기둥') / 2
+    base = _box(placed['받침'].lines)
+    assert base[0] == pytest.approx((-config['V_뒤'], -config['V_뒤'] + config['V_받침']))
+    assert base[0][1] < -radius                                       # 받침이 기둥 뒤
+    faces = _box(placed['표지면_앞'].lines + placed['표지면_뒤'].lines, assembly.SIGN_TEXTURE)
+    assert faces[0][1] > radius and faces[2][0] < -radius < radius < faces[2][1]   # 기둥을 감싼다
+    above = 0.1 if kind == 'km표' else 0.0
+    assert faces[1][1] == pytest.approx(pole.points['상단'][1] + above)
+    assert faces[1][1] - faces[1][0] == pytest.approx(0.65)
+    assert _image_normal(placed['표지면_앞'], assembly.SIGN_TEXTURE) == {(0.5, 0.0, -0.866)}
+    assert _image_normal(placed['표지면_뒤'], assembly.SIGN_TEXTURE) == {(0.5, 0.0, 0.866)}
+
+
+@pytest.mark.parametrize('kind', ['km표', 'm표'])
+def test_general_tunnel_v(kind):
+    """터널: 벽에 붙은 V 자, 판은 '<종류>_벽' 설정 (0.18 폭)"""
+    placed = _by_name(assembly.place(GENERAL, f'{kind}_터널용'))
+    config = assembly.load_sign_config(GENERAL)
+    assert config['판'][f'{kind}_벽']['폭'] == pytest.approx(0.18)
+    assert _box(placed['받침'].lines)[0] == pytest.approx((0.0, config['벽_간격']))
+    face = _box(placed['표지면_앞'].lines, assembly.SIGN_TEXTURE)
+    assert face[0][1] == pytest.approx(config['벽_간격'] + 0.18 * 3 ** 0.5 / 2, abs=1e-3)

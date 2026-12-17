@@ -5,6 +5,7 @@
     python tools/split_parts.py assets/curve/준고속철도            # 미리보기
     python tools/split_parts.py assets/curve/준고속철도 --apply    # 부품·조립 정보 쓰고 통짜 CSV 삭제
     python tools/split_parts.py assets/km_post/준고속철도          # 거리표 (km표·m표)도 같은 방식
+    python tools/split_parts.py assets/km_post/일반철도            # 일반철도 거리표 (기둥·터널 V 자)
     python tools/split_parts.py assets/pitch/준고속철도            # 기울기표 (BVC·VIP·EVC)
 
 분류 규칙 (SketchUp 에서 내보낸 메시 블록 단위):
@@ -65,8 +66,6 @@ PLATE_TEXTURES = {'반경판': ('R.png', 'curve.png'), '반경판_벽': ('R.png'
                   '표지면': (assembly.SIGN_TEXTURE, assembly.SIGN_TEXTURE),
                   'km표': (assembly.SIGN_TEXTURE, assembly.SIGN_TEXTURE), 'm표': (assembly.SIGN_TEXTURE, assembly.SIGN_TEXTURE),
                   '기울기판': (GRADE_IMAGE, None), '기울기판_벽': (GRADE_IMAGE, None)}
-# 거리표 터널 V 자 받침 (크기는 규칙이 판마다 정한다)
-KM_WALL_BASE = {'폭': 0.5, '높이': 0.3, '텍스처': 'Metal_Corrogated_Shiny.jpg', '뒷면': 'Metal_Corrogated_Shiny.jpg'}
 
 
 def sign_kind(names):
@@ -226,6 +225,11 @@ class Template:
         """원래 메시에서 판 이름에 해당하는 이미지 블록 (표지면: 주요점·km표 이미지, 반경판: R)"""
         return self.image_blocks({'표지면': self.sign_texture, '기울기판': GRADE_IMAGE}.get(name, 'R.png'))
 
+    def pole_top(self):
+        """원래 메시에서 기둥 꼭대기 y (기둥 부품 기준점 y + 높이)"""
+        part, pos = next((p, q) for p, q in self.entries if p.role == '기둥')
+        return pos[1] + pole_size(part)[0]
+
     def image_blocks(self, texture):
         """원래 메시에서 그 이미지(조립용 표지.png 는 이 템플릿의 표지 이미지)를 쓰는 블록"""
         if texture == assembly.SIGN_TEXTURE:
@@ -337,36 +341,113 @@ def wall_mount(template, thickness):
 
 
 def sign_config(templates):
-    """원래 메시에서 판 크기를 뽑아 표지판 설정을 만든다 (판마다 가장 흔한 크기)"""
+    """원래 메시에서 판 크기를 뽑아 표지판 설정을 만든다 (판마다 가장 흔한 크기)
+
+    V 자 표지(거리표: 준고속 터널, 일반철도 기둥·터널)는 V 면 하나의 크기와 V 각·받침 위치를 잰다.
+    벽 V 자 판 크기가 기둥 판과 다르면 '<판>_벽' 설정으로 따로 둔다.
+    """
     kind = sign_kind(templates)
     sizes = {}
     centred = {}
+    above = {}
+    v_found = {}
     for t in templates.values():
         mount = signrules.mount_of(t.name)
         for name, key in _plate_names(kind, t.name, mount):
             blocks = t.plate_blocks(name)
-            if not blocks or (kind == '거리표' and mount == '벽'):   # V 자 판은 크기를 기둥 표지에서 잰다
+            if not blocks:
+                continue
+            v = v_shape(blocks, t.sign_blocks) if kind == '거리표' else None
+            if v:
+                v_found.setdefault(mount == '벽', []).append(v)
+                key = f'{key}_벽' if mount == '벽' else key
+                sizes.setdefault(key, {}).setdefault(v['크기'], []).append(t.name)
+                if mount != '벽':
+                    top = t.pole_top()
+                    above.setdefault(key, []).append(round(_box(blocks)[1][1] - top, 3))
+                continue
+            if kind == '거리표' and mount == '벽':
                 continue
             sizes.setdefault(key, {}).setdefault(plate_size(blocks), []).append(t.name)
             if mount == '기둥측면':   # 교량: 판이 기둥 축 가운데인가
                 box = _box(blocks)
                 centred.setdefault(key, []).append(abs(box[0][0] + box[0][1]) / 2 < 0.01)
     config = dict(SIGN_DEFAULTS[kind])
+    if True in v_found:     # 벽 V 자
+        config['벽방식'] = 'V'
+        config['벽_간격'] = _common(v['간격'] for v in v_found[True])
+        config['V각'] = _mean(v['각'] for v in v_found[True])
+    if False in v_found:    # 기둥 V 자
+        config['기둥방식'] = 'V'
+        config['V_뒤'] = _common(-v['뒤'] for v in v_found[False])
+        config['V_받침'] = _common(v['간격'] for v in v_found[False])
+        config['V각'] = _mean(v['각'] for v in v_found[False])
     config['판'] = {}
     for key in PLATE_TEXTURES:
-        if key not in sizes:
-            continue
-        (w, h), _ = max(sizes[key].items(), key=lambda kv: len(kv[1]))
-        image, back = PLATE_TEXTURES[key]
-        plate = {'폭': w, '높이': h, '텍스처': image}
-        if back:
-            plate['뒷면'] = back
-        if centred.get(key) and all(centred[key]):
-            plate['교량_가운데'] = True
-        config['판'][key] = plate
-    if config.get('벽방식') == 'V' and any(signrules.mount_of(n) == '벽' for n in templates):
-        config['판']['받침'] = dict(KM_WALL_BASE)
+        for k in (key, f'{key}_벽'):
+            if k not in sizes or k in config['판']:
+                continue
+            (w, h), _ = max(sizes[k].items(), key=lambda kv: len(kv[1]))
+            image, back = PLATE_TEXTURES.get(k, PLATE_TEXTURES[key])
+            plate = {'폭': w, '높이': h, '텍스처': image}
+            if back:
+                plate['뒷면'] = back
+            if centred.get(k) and all(centred[k]):
+                plate['교량_가운데'] = True
+            if above.get(k) and _common(above[k]) > 0.005:
+                plate['기둥위'] = _common(above[k])
+            if k != key and key in config['판'] and \
+                    (config['판'][key]['폭'], config['판'][key]['높이']) == (w, h):
+                continue    # 벽 판이 기둥 판과 같은 크기면 따로 두지 않는다
+            config['판'][k] = plate
+    if v_found:
+        body = _common(v['받침재질'] for vs in v_found.values() for v in vs)
+        first = next(p for p in config['판'].values())
+        config['판']['받침'] = {'폭': first['폭'], '높이': first['높이'], '텍스처': body, '뒷면': body}
     return config, sizes
+
+
+def _mean(values, digits=1):
+    values = list(values)
+    return round(sum(values) / len(values), digits)
+
+
+def _common(values):
+    """가장 흔한 값"""
+    values = list(values)
+    return max(set(values), key=values.count)
+
+
+def v_shape(image_blocks, sign_blocks):
+    """V 자(삼각기둥) 표지면이면 치수, 아니면 None.
+
+    이미지 면 중 넓이가 큰 두 방향(법선 x 가 0.2 넘고 z 부호가 반대)이 V 의 두 면이다.
+    → {'크기': (폭, 높이), '각': 면과 받침 법선 사이 각°, '뒤': 받침 뒷면 x, '간격': 받침 두께(V 가장자리 x - 뒤),
+       '받침재질': 이미지가 아닌 표지판 블록 중 가장 큰 것의 텍스처}
+    """
+    groups = {}
+    for n, area, pts in _faces(image_blocks):
+        key = tuple(round(c, 2) for c in n)
+        g = groups.setdefault(key, [0.0, [], [0.0, 0.0, 0.0]])
+        g[0] += area
+        g[1] += pts
+        g[2] = [g[2][k] + n[k] * area for k in range(3)]   # 넓이 가중 법선 (반올림 전)
+    faces = [(g[2], g[:2]) for key, g in groups.items() if abs(key[0]) > 0.2]
+    front = [f for f in faces if f[0][2] < 0]
+    back = [f for f in faces if f[0][2] > 0]
+    if not front or not back:
+        return None
+    n, (_, pts) = max(front, key=lambda f: f[1][0])
+    xs = [p[0] for p in pts]
+    edge = min(pts, key=lambda p: p[0]), max(pts, key=lambda p: p[0])
+    width = math.hypot(edge[1][0] - edge[0][0], edge[1][2] - edge[0][2])
+    height = max(p[1] for p in pts) - min(p[1] for p in pts)
+    others = [b for b in sign_blocks if b not in image_blocks and b.vertices]
+    back_x = min(v[0] for b in others + list(image_blocks) for v in b.vertices)
+    body = max(others, key=lambda b: len(b.vertices)).texture if others else 'Aluminum.jpg'
+    return {'크기': (round(width, 3), round(height, 3)),
+            '각': math.degrees(math.atan2(abs(n[0]), abs(n[2]))),
+            '뒤': round(back_x, 3), '간격': round(min(xs) - back_x, 3), '받침재질': body}
 
 
 def _plate_names(kind, template_name, mount):
@@ -590,7 +671,8 @@ def main():
     print('  원래 메시에서 뽑은 판 크기 (폭, 높이):')
     for key, variants in sizes.items():
         for size, users in sorted(variants.items(), key=lambda kv: -len(kv[1])):
-            used = '← 사용' if config['판'][key]['폭'] == size[0] and config['판'][key]['높이'] == size[1] else ''
+            plate = config['판'].get(key) or config['판'][key.removesuffix('_벽')]
+            used = '← 사용' if (plate['폭'], plate['높이']) == size else ''
             print(f'    {key} {size} ×{len(users)} {used}')
     print('  원래 메시에서의 원점 위치 (템플릿에는 안 넣음 — 구조물별 offset 설정 참고):')
     for name, spec in specs.items():

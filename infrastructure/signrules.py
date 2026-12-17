@@ -39,6 +39,8 @@
                     원래 메시 그대로 벽 위 외곽 가운데가 원점이라 VIP·BVC·EVC 높이 관계가 유지된다).
                     템플릿의 ``벽기울기``(도) 만큼 표지면 중심을 축으로 전체를 기울인다
                     (위가 선로에서 멀어지는 쪽이 +).
+    기둥 V자 (``"기둥방식": "V"``, 일반철도 거리표): 같은 V 자 머리가 기둥을 감싼다. 받침 뒷면이 기둥 축에서
+                    ``V_뒤`` 뒤, 받침 두께 ``V_받침``. 판 설정 ``기둥위`` 만큼 기둥 꼭대기보다 솟는다.
     터널 V자 (``"벽방식": "V"``, 거리표): 원점 = 벽 위 표지 가운데 높이. 벽에서 ``벽_간격`` 만큼 받침(판 설정
                     ``받침``)을 대고, 그 앞에 표지면 두 장을 V 자(삼각기둥)로 세운다. 각 판은 벽 법선과 ``V각``(도)
                     만큼 틀어져 한 장은 앞(-z), 한 장은 뒤(+z) 열차를 본다. 판 뒷면(V 안쪽)은 ``옆면`` 재질.
@@ -131,6 +133,8 @@ def auto_layout(template_name: str, spec: dict, config: dict) -> list[dict]:
     pole = next((e for e in spec['부품'] if e.get('생성') == '기둥'), None)
     if pole is None:
         raise ValueError(f'{template_name}: 기둥 설치 표지인데 기둥이 없습니다')
+    if config.get('기둥방식') == 'V':
+        return _pole_v(plates, toward, pole, config, mount)
     return _on_pole(plates, toward, pole, config, mount)
 
 
@@ -158,9 +162,11 @@ def _on_pole(plates, toward, pole, config, mount):
     z = base[2] - (diameter / 2 + config.get('기둥_판_간격', 0.0) + thickness / 2 if front else 0.0)
     out = []
     y = base[1] + pole['높이']
-    for name, key, image_side in plates:
+    for n, (name, key, image_side) in enumerate(plates):
         key = plate_key(config, key, mount)
         w, h = config['판'][key]['폭'], config['판'][key]['높이']
+        if n == 0:   # 맨 위 판이 기둥 꼭대기보다 솟는 높이
+            y += config['판'][key].get('기둥위', 0.0)
         centred = not front and (mount == '기둥중앙' or config['판'][key].get('교량_가운데'))
         x = base[0] + (0.0 if centred else toward * (w / 2 - diameter / 2))
         out.append(_item(name, key, (x, y - h / 2, z), (0, 180 if image_side == '뒤' else 0, 0), thickness))
@@ -193,15 +199,31 @@ def _wall(plates, toward, tilt_degrees, config, mount, base=(0, 0, 0)):
 def _wall_v(plates, toward, config, mount):
     """원점 = 벽 위 표지 가운데 높이. 받침 + 표지면 두 장을 V 자로 (앞 열차용, 뒤 열차용)."""
     (name, key, _), = plates
+    return _v_shape(name, plate_key(config, key, mount), toward, config, 0.0, config['벽_간격'], (0.0, 0.0))
+
+
+def _pole_v(plates, toward, pole, config, mount):
+    """기둥을 감싸는 V 자 머리: 받침 뒷면이 기둥 축에서 ``V_뒤`` 만큼 뒤(선로 반대쪽), 받침 두께 ``V_받침``.
+    맨 위가 기둥 꼭대기 + 판 설정 ``기둥위``."""
+    (name, key, _), = plates
     key = plate_key(config, key, mount)
+    base = pole.get('위치', [0, 0, 0])
+    spec = config['판'][key]
+    y = base[1] + pole['높이'] + spec.get('기둥위', 0.0) - spec['높이'] / 2
+    return _v_shape(name, key, toward, config, base[0] - toward * config['V_뒤'], config['V_받침'], (y, base[2]))
+
+
+def _v_shape(name, key, toward, config, back_x, gap, centre_yz):
+    """받침(x = back_x … back_x + gap, 선로 쪽으로) + 그 앞에 표지면 두 장을 V 자로. 꼭짓점이 선로를 본다."""
     w, h = config['판'][key]['폭'], config['판'][key]['높이']
-    t, gap, angle = config['벽두께'], config['벽_간격'], math.radians(config['V각'])
-    half = w * math.sin(angle)                    # V 의 벽 쪽 너비 / 2
-    out = [_item('받침', '받침', (toward * gap / 2, 0.0, 0.0), (0, 90, 0), gap)]
+    t, angle = config['벽두께'], math.radians(config['V각'])
+    y, z0 = centre_yz
+    half = w * math.sin(angle)                    # V 의 받침 쪽 너비 / 2
+    out = [_item('받침', '받침', (back_x + toward * gap / 2, y, z0), (0, 90, 0), gap)]
     out[0]['폭'], out[0]['높이'] = _r(2 * half), _r(h)
     for suffix, z_sign, ry in (('앞', -1, -toward * config['V각']), ('뒤', 1, 180 + toward * config['V각'])):
         normal = (toward * math.sin(angle), 0.0, z_sign * math.cos(angle))
-        face = (toward * (gap + w / 2 * math.cos(angle)), 0.0, z_sign * half / 2)
+        face = (back_x + toward * (gap + w / 2 * math.cos(angle)), y, z0 + z_sign * half / 2)
         centre = tuple(f - n * t / 2 for f, n in zip(face, normal))
         out.append(_item(f'{name}_{suffix}', key, centre, (0, ry, 0), t, back=config['옆면']))
     return out
