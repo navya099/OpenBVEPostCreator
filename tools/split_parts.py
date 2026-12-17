@@ -5,6 +5,7 @@
     python tools/split_parts.py assets/curve/준고속철도            # 미리보기
     python tools/split_parts.py assets/curve/준고속철도 --apply    # 부품·조립 정보 쓰고 통짜 CSV 삭제
     python tools/split_parts.py assets/km_post/준고속철도          # 거리표 (km표·m표)도 같은 방식
+    python tools/split_parts.py assets/pitch/준고속철도            # 기울기표 (BVC·VIP·EVC)
 
 분류 규칙 (SketchUp 에서 내보낸 메시 블록 단위):
 - 기초: 콘크리트 텍스처 블록, 그리고 기둥 아래끝 근처(0.45m 이내)에만 있는 블록(베이스 플레이트).
@@ -39,6 +40,8 @@ POLE_TEXTURES = ('Metal_Corrogated_Shiny.jpg',)
 FOUNDATION_TEXTURES = ('1486698214149_thumb550x550.jpg',)
 SIGN_TYPES = ('SP', 'PC', 'CP', 'PS', 'BC', 'EC', 'BVC', 'VIP', 'EVC', 'km표', 'm표')
 KM_TYPES = ('km표', 'm표')
+GRADE_TYPES = ('BVC', 'VIP', 'EVC')
+GRADE_IMAGE = 'VIP_기울기표.png'   # VIP 기울기 값 판 (생성기가 VIP<번호>_VIP_기울기표.png 로 바꾼다)
 # 잘못 들어간 자리표시 텍스처 → 바른 이름 (준고속 EC_교량용의 반경판이 6000.png 로 되어 있었다)
 TEXTURE_FIXES = {'6000.png': 'R.png'}
 GEOMETRY_TOLERANCE = 0.0015
@@ -53,18 +56,26 @@ SIGN_DEFAULTS = {
     # 터널 V 자: 벽~판 가장자리 간격·판이 벽 법선과 이루는 각은 원래 메시(준고속 km표·m표 터널) 값
     '거리표': {'종류': '거리표', '두께': 0.054, '기둥여유': 0.003, '간격': 0.0,
             '벽두께': 0.01, '벽방식': 'V', '벽_간격': 0.074, 'V각': 30.0, '옆면': 'Aluminum.jpg'},
+    # 얇은 판(5mm)을 기둥 앞면에 붙인다. 판 사이·터널 위판 간격은 원래 메시(준고속 기울기표) 값
+    '기울기표': {'종류': '기울기표', '두께': 0.005, '기둥방식': '앞면', '기둥_판_간격': 0.0, '간격': 0.01,
+             '벽두께': 0.005, '벽_위판_간격': 0.3, '옆면': 'Aluminum.jpg', '벽원점': '벽'},
 }
 # 판 이름 → (이미지, 반대 면). 반대 면 None 이면 옆면 재질.
 PLATE_TEXTURES = {'반경판': ('R.png', 'curve.png'), '반경판_벽': ('R.png', None),
                   '표지면': (assembly.SIGN_TEXTURE, assembly.SIGN_TEXTURE),
-                  'km표': (assembly.SIGN_TEXTURE, assembly.SIGN_TEXTURE), 'm표': (assembly.SIGN_TEXTURE, assembly.SIGN_TEXTURE)}
+                  'km표': (assembly.SIGN_TEXTURE, assembly.SIGN_TEXTURE), 'm표': (assembly.SIGN_TEXTURE, assembly.SIGN_TEXTURE),
+                  '기울기판': (GRADE_IMAGE, None), '기울기판_벽': (GRADE_IMAGE, None)}
 # 거리표 터널 V 자 받침 (크기는 규칙이 판마다 정한다)
 KM_WALL_BASE = {'폭': 0.5, '높이': 0.3, '텍스처': 'Metal_Corrogated_Shiny.jpg', '뒷면': 'Metal_Corrogated_Shiny.jpg'}
 
 
 def sign_kind(names):
-    """템플릿 이름들 → 제표 종류 (거리표 / 곡선표)"""
-    return '거리표' if all(n.split('_')[0] in KM_TYPES for n in names) else '곡선표'
+    """템플릿 이름들 → 제표 종류 (거리표 / 기울기표 / 곡선표)"""
+    if all(n.split('_')[0] in KM_TYPES for n in names):
+        return '거리표'
+    if all(n.split('_')[0] in GRADE_TYPES for n in names):
+        return '기울기표'
+    return '곡선표'
 
 
 class Block:
@@ -213,7 +224,7 @@ class Template:
 
     def plate_blocks(self, name):
         """원래 메시에서 판 이름에 해당하는 이미지 블록 (표지면: 주요점·km표 이미지, 반경판: R)"""
-        return self.image_blocks(self.sign_texture if name == '표지면' else 'R.png')
+        return self.image_blocks({'표지면': self.sign_texture, '기울기판': GRADE_IMAGE}.get(name, 'R.png'))
 
     def image_blocks(self, texture):
         """원래 메시에서 그 이미지(조립용 표지.png 는 이 템플릿의 표지 이미지)를 쓰는 블록"""
@@ -362,7 +373,8 @@ def _plate_names(kind, template_name, mount):
     """[(원래 메시의 판 이름, 판 설정 이름)]"""
     if kind == '거리표':
         return [('표지면', template_name.split('_')[0])]
-    return [(name, f'{name}_벽' if mount == '벽' and name == '반경판' else name) for name in ('반경판', '표지면')]
+    names = ('기울기판', '표지면') if kind == '기울기표' else ('반경판', '표지면')
+    return [(name, f'{name}_벽' if mount == '벽' and name != '표지면' else name) for name in names]
 
 
 def build_spec(template, config):
@@ -384,6 +396,10 @@ def _base_spec(template, config):
             box = _box([b for b in template.blocks if b.vertices])
             return {'부품': []}, [box[0][0], (box[1][0] + box[1][1]) / 2, (box[2][0] + box[2][1]) / 2]
         root, tilt = wall_mount(template, config['벽두께'])
+        if config.get('벽원점') == '벽':   # 원점 = 벽 (x 최소) 위 외곽 가운데, 표지면 중심은 표지면위치
+            box = _box([b for b in template.blocks if b.vertices])
+            wall = [box[0][0], (box[1][0] + box[1][1]) / 2, (box[2][0] + box[2][1]) / 2]
+            return {'벽기울기': tilt, '표지면위치': [round(r - w, 4) for r, w in zip(root, wall)], '부품': []}, wall
         return {'벽기울기': tilt, '부품': []}, root
     pole, root = by_role['기둥']
     height, diameter = pole_size(pole)
@@ -470,7 +486,7 @@ def verify(parts_directory, templates, specs, config, anchors):
     return worst, sign_diffs
 
 
-IMAGE_LABELS = {assembly.SIGN_TEXTURE: '표지면', 'R.png': '반경판'}   # 원래 메시와 비교할 판 이미지
+IMAGE_LABELS = {assembly.SIGN_TEXTURE: '표지면', 'R.png': '반경판', GRADE_IMAGE: '기울기판'}   # 원래 메시와 비교할 판 이미지
 
 
 def _box(blocks):
@@ -525,6 +541,8 @@ def dump_assembly(config, specs):
         head = f'    {dumps(name)}: {{'
         if '벽기울기' in value:
             head += f'"벽기울기": {dumps(value["벽기울기"])},'
+        if '표지면위치' in value:
+            head += f' "표지면위치": {dumps(value["표지면위치"])},'
         out.append(head)
         for n2, key in enumerate(('부품', '표지판')):
             last = n2 == 1
@@ -544,7 +562,7 @@ def dump_assembly(config, specs):
 DESCRIPTION = ('표지판: 사각 판 설정(크기·이미지)과 자동 배치 규칙 값. '
                '템플릿: 이름 → 부품(이름, parts/ 아래 경로 또는 "생성": 파라메트릭 부품, 부착점, '
                '부착점에서의 위치 [x, y, z]), 표지판(판마다 판 설정 이름, 판 중심 위치 [x, y, z](원점 기준), '
-               '회전 [x, y, z](도), 두께 — 처음엔 자동 배치 규칙이 만들고 이후 자유롭게 고친다). 터널은 벽기울기(도). 원점 = 기둥 아래 가운데(터널은 벽에 붙은 표지면 중심), '
+               '회전 [x, y, z](도), 두께 — 처음엔 자동 배치 규칙이 만들고 이후 자유롭게 고친다). 터널은 벽기울기(도). 원점 = 기둥 아래 가운데(터널은 벽에 붙은 표지면 중심, 표지면위치가 있으면 벽 위 점), '
                '선로 왼쪽 기준. 선로까지 거리는 구조물별 offset 설정. '
                'infrastructure/assembly.py, infrastructure/signrules.py 참고')
 
