@@ -84,7 +84,7 @@ class BaseOutputManager:
 
     def _line(self, data, track: str, comment: str) -> str:
         direction = self.track_direction[track]
-        x = direction * self.offset[data.structure][0]
+        x = direction * data.offset[0]
         return freeobj_line(data.station, self.track_index[track], data.object_index,
                             x, data.offset[1], rotation_for(direction), comment)
 

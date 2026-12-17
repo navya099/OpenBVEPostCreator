@@ -2,6 +2,7 @@ from common.base_generator import BaseObjectGenerator
 from config import KM_PATHS
 from kmpost.kmbuilder import KMObjectBuilder
 from kmpost.km_output_manager import KMOutputManager
+from model.sign import Sign
 
 
 class KMGenerator(BaseObjectGenerator):
@@ -25,12 +26,14 @@ class KMGenerator(BaseObjectGenerator):
             is_reverse=self.state.is_reverse,
             brokenchain=self.brokenchain,
         )
-        return builder.run()
+        return [Sign('거리표', station=stadata.origin_sta, label_station=stadata.after_sta,
+                     point=post_type, structure=structure)
+                for stadata, post_type, structure in builder.run()]
 
-    def output_files(self, builder_results):
+    def output_files(self, signs: list[Sign]):
         output_manager = self.create_output_manager(KMOutputManager)
         index_datas, post_datas = output_manager.generate_images_csv_bve(
-            builder_results, self.source_directory, self.state.alignment_type, self.state.start_index
+            signs, self.source_directory, self.state.alignment_type, self.state.start_index
         )
         self.log("파일 저장 중...")
         output_manager.save_txt_files(index_datas, post_datas)

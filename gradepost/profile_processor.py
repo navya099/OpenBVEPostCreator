@@ -6,6 +6,7 @@ from infrastructure.csvmanager import CSVManager
 from infrastructure.dxftoimg import DXF2IMG
 from infrastructure.structuresystem import StructureProcessor
 from model.grade.vip_object_data import VIPObjectDATA
+from model.sign import Sign
 from model.grade.vipdata import VIPdata
 from common.common_utils import format_station_km
 from common.stationmanager import StationMapper
@@ -34,7 +35,12 @@ class ProfileProcessor:
 
     def build(self, start: float, end: float, vipdats: list[VIPdata], structure_processor: StructureProcessor,
               stations: StationMapper = StationMapper()) -> list[VIPObjectDATA]:
-        """주어진 구간 정보를 처리하여 이미지 및 CSV 생성
+        """주어진 구간 정보를 처리하여 이미지 및 CSV 생성 (plan + render)"""
+        return self.render(self.plan(start, end, vipdats, structure_processor, stations))
+
+    def plan(self, start: float, end: float, vipdats: list[VIPdata], structure_processor: StructureProcessor,
+             stations: StationMapper = StationMapper()) -> list[Sign]:
+        """설치할 기울기표 목록 (파일을 만들지 않는다)
         Arguments:
             start: 시작 측점 (설계)
             end: 끝 측점 (설계)
@@ -43,12 +49,9 @@ class ProfileProcessor:
             stations: 설계 → 표지판(운영) 변환. 위치는 설계측점 그대로, 표지판 내용(측점 글자, BVC/EVC 이름,
                 기울기 부호, 구배거리 방향)은 운영 방향 기준. 템플릿 CSV는 설계 기준 주요점으로 고른다.
         Returns:
-            objects: 오브젝트 데이터
+            표지판 목록
             """
-        object_index = self.start_idx
-        objects = []
-        object_folder = object_folder_from(self.target_directory)
-
+        signs = []
         for i, vip in enumerate(vipdats):
             self.log(f"VIP {vip.VIPNO} 처리 중... ({i + 1}/{len(vipdats)})")
             if not start <= vip.VIP_STA <= end:
@@ -67,39 +70,50 @@ class ProfileProcessor:
                 key = stations.vip_type(design_key)
                 current_structure = structure_processor.define_bridge_tunnel_at_station(
                     stations.structure_station(value))
-                if key == 'VIP':  # vip만 별도처리
-                    self.process_vertical(vip, current_distance, key, current_structure, next_slope)
-                self.process_verticulcurve(vip, key, stations.label(value), prev_slope, next_slope)
+                signs.append(Sign('기울기표', station=value, label_station=stations.label(value), point=key,
+                                  design_point=design_key, no=vip.VIPNO, structure=current_structure,
+                                  params={'vip': vip, 'prev_slope': prev_slope, 'next_slope': next_slope,
+                                          'distance': current_distance}))
+        return signs
 
-                img_f_name = f'VIP{vip.VIPNO}_{key}'
-                openfile_name = f'{design_key}_{current_structure}용'
-                CSVManager.copy_and_export_csv(
-                    open_filename=openfile_name,
-                    output_filename=img_f_name,
-                    source_directory=self.source_directory,
-                    work_directory=self.work_directory,
-                    replacements={
-                        f'LoadTexture, {design_key}.png,': f'LoadTexture, {img_f_name}.png,',
-                        # 일반/준고속/도시철도 VIP 오브젝트의 기울기표 텍스처 (process_vertical에서 생성)
-                        f'LoadTexture, {design_key}_기울기표.png,': f'LoadTexture, {img_f_name}_기울기표.png,',
-                    }
-                    )
+    def render(self, signs: list[Sign]) -> list[VIPObjectDATA]:
+        """기울기표 목록 → 이미지·오브젝트 CSV 생성, .freeobj 구문용 데이터 반환"""
+        objects = []
+        object_folder = object_folder_from(self.target_directory)
+        for object_index, sign in enumerate(signs, self.start_idx):
+            p = sign.params
+            vip, key, design_key, current_structure = p['vip'], sign.point, sign.design_point, sign.structure
+            if key == 'VIP':  # vip만 별도처리
+                self.process_vertical(vip, p['distance'], key, current_structure, p['next_slope'])
+            self.process_verticulcurve(vip, key, sign.label_station, p['prev_slope'], p['next_slope'])
 
-                objects.append(
-                    VIPObjectDATA(
-                        no=vip.VIPNO,
-                        vcurve_type=key,
-                        structure=current_structure,
-                        station=value,
-                        object_index=object_index,
-                        filename=img_f_name,
-                        object_path=object_folder,
-                        offset=(self.offset[current_structure][0],self.offset[current_structure][1]),
-                        rotation=0
-                    )
+            img_f_name = sign.name
+            openfile_name = sign.template
+            CSVManager.copy_and_export_csv(
+                open_filename=openfile_name,
+                output_filename=img_f_name,
+                source_directory=self.source_directory,
+                work_directory=self.work_directory,
+                replacements={
+                    f'LoadTexture, {design_key}.png,': f'LoadTexture, {img_f_name}.png,',
+                    # 일반/준고속/도시철도 VIP 오브젝트의 기울기표 텍스처 (process_vertical에서 생성)
+                    f'LoadTexture, {design_key}_기울기표.png,': f'LoadTexture, {img_f_name}_기울기표.png,',
+                }
                 )
-                object_index += 1
 
+            objects.append(
+                VIPObjectDATA(
+                    no=vip.VIPNO,
+                    vcurve_type=key,
+                    structure=current_structure,
+                    station=sign.station,
+                    object_index=object_index,
+                    filename=img_f_name,
+                    object_path=object_folder,
+                    offset=sign.offset(self.offset),
+                    rotation=0
+                )
+            )
         return objects
 
     @staticmethod

@@ -39,19 +39,28 @@ class BaseObjectGenerator:
     def generate(self):
         try:
             self.log(f"{self.NAME} 생성 시작")
-            self.prepare_directories()
-            self.start_sta, self.end_sta = self.calculate_stations()
-            self.load_structure_processor()
-            results = self.build()
-            self.output_files(results)
+            self.export(self.plan())
             self.log("모든 작업이 완료됐습니다.")
         except Exception as e:
             self.log(f"[오류] {e}")
 
+    def plan(self):
+        """준비(작업 폴더·측점 범위·구조물) 후 설치할 표지판 목록(Sign)을 만든다. 결과 파일은 만들지 않는다."""
+        self.prepare_directories()
+        self.start_sta, self.end_sta = self.calculate_stations()
+        self.load_structure_processor()
+        return self.build()
+
+    def export(self, signs):
+        """표지판 목록 → 이미지·오브젝트 CSV·구문 파일을 만들어 대상 폴더로 복사. plan() 뒤에 부른다."""
+        self.output_files(signs)
+
     def build(self):
+        """표지판 목록(list[Sign]) 생성 — 하위 클래스 구현"""
         raise NotImplementedError
 
-    def output_files(self, results):
+    def output_files(self, signs):
+        """표지판 목록으로 결과 파일 생성·복사 — 하위 클래스 구현"""
         raise NotImplementedError
 
     # ── 공통 단계 ─────────────────────────────────────────────────

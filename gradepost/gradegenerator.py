@@ -23,13 +23,14 @@ class GradeGenerator(BaseObjectGenerator):
         vipdatas = builder.build(prepared)
 
         # object데이터 빌드
-        processor = ProfileProcessor(self.source_directory, self.work_directory,
+        self.processor = ProfileProcessor(self.source_directory, self.work_directory,
                                      self.state.target_directory, self.state.alignment_type, self.state.offset,
                                      self.state.start_index, self.log)
-        return processor.build(self.start_sta, self.end_sta, vipdatas, self.structure_processor,
+        return self.processor.plan(self.start_sta, self.end_sta, vipdatas, self.structure_processor,
                                stations=self.station_mapper())
 
-    def output_files(self, objectdatas):
+    def output_files(self, signs):
+        objectdatas = self.processor.render(signs)
         output_manager = self.create_output_manager(GradeOutputManager)
 
         self.log("파일 저장 중...")

@@ -46,7 +46,11 @@ tests/                  pytest
 - 결과물은 사용자가 고른 대상 폴더로 복사된다. 복사 대상은 오브젝트 CSV·구문 TXT와 그 CSV가 `LoadTexture`로 참조하는 텍스처뿐이며(중간 작업 파일·미사용 템플릿 제외),
   대상 폴더의 기존 파일은 지우지 않고 같은 이름만 덮어쓴다. 참조하는데 없는 텍스처가 있으면 로그에 경고한다.
 
-새 제표 종류를 추가하려면 `BaseObjectGenerator`를 상속해 `NAME`, `PATHS`, `build()`, `output_files()`만 구현하고
+생성은 두 단계다: `plan()` 이 설치할 표지판 목록(`model/sign.py` 의 `Sign`: 측점, 표지 측점, 주요점, 구조물, x·y, 종류별 값)을
+만들고(파일 없음), `export(signs)` 가 그 목록으로 이미지·오브젝트 CSV·구문을 만든다. `generate()` = `export(plan())`.
+표지판의 x·y 가 비어 있으면 구조물별 기본 오프셋을 쓴다. (UI 고도화: 테이블 편집·뷰포트·프로젝트 저장이 이 목록을 다룬다)
+
+새 제표 종류를 추가하려면 `BaseObjectGenerator`를 상속해 `NAME`, `PATHS`, `build()`(→ Sign 목록), `output_files(signs)`만 구현하고
 `GeneratorFactory.GENERATORS` 와 `config.POST_TYPES` 에 등록한다.
 
 ## 측점 (파정·역방향)

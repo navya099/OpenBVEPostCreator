@@ -47,7 +47,7 @@ def test_reverse_curve_build(tmp_path):
     calls, created = [], []
     proc = CurveProcessor(str(tmp_path), str(tmp_path), 'x/Object/c', '고속철도', OFFSET, 1, lambda m: None)
     proc.processor.process = lambda *a: calls.append(a[1:7])
-    proc.factory.create = lambda ip, ct, struc, station, *a: created.append((ct, station))
+    proc.factory.create = lambda ip, sign, *a: created.append((sign.point, sign.station))
     proc.filter.filter = lambda ipdatas, s, e: [(ipdatas[0], [['SP', 1000], ['PC', 1100], ['CP', 1300], ['PS', 1400]])]
 
     structures = Structures()

@@ -1,6 +1,7 @@
 from common.stationmanager import StationManager
 from kmpost.kmbuilder import KMObjectBuilder
 from kmpost.syntax_factory import KMBVESyntaxFactory
+from model.sign import Sign
 from kmpost.typeresolver import KMPostTypeResolver
 from model.stationdata import StationData
 
@@ -58,14 +59,15 @@ def test_km_builder_reverse():
 
 def test_km_syntax_single_and_double():
     f = KMBVESyntaxFactory(10)
-    sta = StationData(origin_sta=1000)
-    index, post = f.create(i=2, station=sta, structure='교량', target_directory='D:/BVE/Object/km',
-                           track_mode='single', offset=OFFSET, track_index={'main': 0, 'sub': None},
+    sign = Sign('거리표', station=1000, label_station=1000, point='km표', structure='교량')
+    index, post = f.create(i=2, sign=sign, target_directory='D:/BVE/Object/km',
+                           track_mode='single', offset=sign.offset(OFFSET), track_index={'main': 0, 'sub': None},
                            track_direction={'main': -1, 'sub': None})
     assert index == '.freeobj(12) km/1000.csv\n'
     assert post == '1000,.freeobj 0;12;-3.0;0.5;0;,;교량\n'
-    _, post = f.create(i=0, station=sta, structure='토공', target_directory='x/Object/a/b',
-                       track_mode='double', offset=OFFSET, track_index={'main': 0, 'sub': 1},
+    sign = Sign('거리표', station=1000, label_station=1000, point='km표', structure='토공')
+    _, post = f.create(i=0, sign=sign, target_directory='x/Object/a/b',
+                       track_mode='double', offset=sign.offset(OFFSET), track_index={'main': 0, 'sub': 1},
                        track_direction={'main': 1, 'sub': -1})
     assert post == (',;구조물=토공\n,;하선\n1000,.freeobj 0;10;3.3;0.0;180;\n'
                     ',;상선\n1000,.freeobj 1;10;-3.3;0.0;0;\n')
