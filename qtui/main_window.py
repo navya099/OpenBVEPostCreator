@@ -4,7 +4,7 @@ import os
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (QApplication, QDockWidget, QFileDialog, QLabel, QMainWindow, QMessageBox,
-                               QPlainTextEdit)
+                               QPlainTextEdit, QSplitter)
 
 from model.sign import KINDS
 from project.project import DEFAULT_OFFSET, EXTENSION, Project
@@ -13,7 +13,8 @@ from qtui.dialogs import CANCEL, KEEP, GenerateDialog, SettingsDialog, ask_user_
 from qtui.input_panel import InputPanel
 from qtui.sign_model import SignTableModel
 from qtui.sign_table import SignTable
-from qtui.worker import start_worker
+from qtui.viewports import ViewportPanel
+from qtui.worker import finish_worker, start_worker
 
 APP_NAME = 'BVE 선로제표 생성기'
 FILE_FILTER = f'선로제표 프로젝트 (*{EXTENSION});;모든 파일 (*)'
@@ -33,17 +34,28 @@ class MainWindow(QMainWindow):
         self.dirty = False
         self.busy = False
         self.last_range = None
-        self._job = None              # (QThread, Worker) — 작업 중 참조 유지
+        self._job = None              # 작업 스레드 (끝나면 GUI 스레드에서 wait 후 정리)
         self._fail_title = ''
 
         self.model = SignTableModel(self.project, self)
         self.model.edited.connect(self.mark_dirty)
         self.model.error.connect(lambda msg: self.statusBar().showMessage(f'⚠ {msg}', 5000))
         self.table = SignTable(self.model, self)
-        self.setCentralWidget(self.table)
+        self.viewports = ViewportPanel(self.project, self)
+        self.splitter = QSplitter(Qt.Vertical)
+        self.splitter.addWidget(self.viewports)
+        self.splitter.addWidget(self.table)
+        self.splitter.setSizes([430, 330])
+        self.setCentralWidget(self.splitter)
+        # 테이블 ↔ 뷰포트 선택 연동, 표지판이 바뀌면 다시 그림
+        self.table.selection_changed.connect(self.viewports.set_selection)
+        self.viewports.sign_clicked.connect(lambda sid: self.table.select_ids([sid]))
+        self.model.edited.connect(self.viewports.update_signs)
+        self.model.modelReset.connect(self.viewports.update_signs)
 
         self.inputs = InputPanel(self.project, self)
         self.inputs.changed.connect(self.mark_dirty)
+        self.inputs.changed.connect(lambda: self.viewports.reload())
         self.input_dock = QDockWidget('입력', self)
         self.input_dock.setObjectName('input')
         self.input_dock.setWidget(self.inputs)
@@ -110,6 +122,10 @@ class MainWindow(QMainWindow):
                                           '테이블의 표지판으로 오브젝트 CSV·텍스처·구문 파일을 만든다')
 
         view_menu = bar.addMenu('보기(&V)')
+        for i, name in enumerate(('평면', '종단', '횡단', '3D')):
+            self._action(view_menu, f'{name} 보기', lambda checked=False, i=i: self.viewports.setCurrentIndex(i),
+                         f'Ctrl+{i + 1}')
+        view_menu.addSeparator()
         view_menu.addAction(self.input_dock.toggleViewAction())
         view_menu.addAction(self.log_dock.toggleViewAction())
 
@@ -131,6 +147,7 @@ class MainWindow(QMainWindow):
     def refresh_all(self):
         self.model.set_project(self.project)
         self.inputs.set_project(self.project)
+        self.viewports.set_project(self.project)
         self.refresh_summary()
 
     def refresh_summary(self):
@@ -140,7 +157,15 @@ class MainWindow(QMainWindow):
         name = os.path.basename(self.project.path) if self.project.path else '새 프로젝트'
         self.setWindowTitle(f'{"*" if self.dirty else ""}{name} — {APP_NAME}')
 
+    def _end_job(self):
+        """작업 스레드 정리 (GUI 스레드에서) — 결과 신호를 받은 뒤 부른다"""
+        if self._job is not None:
+            finish_worker(self._job)
+            self._job = None
+
     def set_busy(self, busy: bool):
+        if not busy:
+            self._end_job()
         self.busy = busy
         for action in (self.generate_action, self.export_action, self.delete_action):
             action.setEnabled(not busy)
@@ -227,6 +252,7 @@ class MainWindow(QMainWindow):
         if dialog.exec():
             self.project.settings = dialog.result_settings()
             self.model.refresh()          # 기본 오프셋 표시가 바뀐다
+            self.viewports.reload()
             self.mark_dirty()
 
     # ── 생성 ─────────────────────────────────────────────────────

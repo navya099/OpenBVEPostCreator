@@ -25,6 +25,25 @@ pytestmark = [pytest.mark.skipif(FALLBACK_FONT is None, reason='한글 폰트 �
               pytest.mark.skipif(not os.path.isdir(KM_PATHS.source_root), reason='assets 없음')]
 
 
+@pytest.fixture(autouse=True)
+def no_modal_boxes(monkeypatch):
+    """메시지 상자가 테스트를 멈추지 않도록: 기록만 하고, 오류 상자는 테스트 실패로"""
+    from PySide6.QtWidgets import QMessageBox
+    shown = []
+
+    def record(kind, answer=None):
+        def box(*args, **kwargs):
+            shown.append((kind, args[2] if len(args) > 2 else ''))
+            return answer
+        return box
+    monkeypatch.setattr(QMessageBox, 'critical', record('critical'))
+    monkeypatch.setattr(QMessageBox, 'information', record('information'))
+    monkeypatch.setattr(QMessageBox, 'question', record('question', QMessageBox.Discard))
+    yield shown
+    errors = [text for kind, text in shown if kind == 'critical']
+    assert not errors, errors
+
+
 @pytest.fixture
 def window(qtbot, tmp_path, monkeypatch):
     p = main_window.new_project()

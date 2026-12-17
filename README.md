@@ -22,8 +22,8 @@ common/
 kmpost/ curvepost/ gradepost/   제표별 빌더·프로세서·출력 매니저
 infrastructure/         파일/CSV/DXF→이미지/구조물 엑셀 처리
 gui/                    (예전) Tk 위젯 및 대화상자
-qtui/                   Qt 화면: 메인 창(메뉴), 입력 패널, 표지판 테이블, 설정·생성 대화상자, 작업 스레드
-project/                프로젝트 모델(.bvepost)과 생성·내보내기 서비스
+qtui/                   Qt 화면: 메인 창(메뉴), 입력 패널, 표지판 테이블, 뷰포트, 설정·생성 대화상자, 작업 스레드
+project/                프로젝트 모델(.bvepost)과 생성·내보내기 서비스, 선로 기하(geometry.py: 측점 → 좌표·방향, 표지판 배치)
 tests/                  pytest
 ```
 
@@ -65,7 +65,16 @@ tests/                  pytest
 - 테이블: 종류 필터·검색·정렬. 측점·표지 측점·주요점·번호·구조물·x·y 를 칸에서 바로 고친다 (주요점·구조물은 목록에서 고름).
   - 자동 표지판을 고치면 "수정"(노란색), 직접 추가한 것은 "수동"(파란색). x·y 를 비우면 구조물 기본 오프셋(회색)을 쓴다.
   - 주요점을 바꾸면 템플릿 주요점도 맞춘다(역방향이면 시·종점 반대). 측점을 바꾸면 표지 측점도 같은 거리만큼 옮긴다(역방향은 반대 방향).
-- 의존성: PySide6, pyqtgraph(뷰포트, 다음 단계). Linux 에서는 libEGL·libxkbcommon 등 Qt 런타임 라이브러리가 필요하다.
+- 뷰포트(위쪽 탭, Ctrl+1~4): 테이블과 선택이 서로 맞춰진다 (테이블에서 고르면 뷰에서 강조, 뷰에서 누르면 테이블 행 선택).
+  표지판을 고치거나 다시 생성하면 바로 다시 그린다. 색은 종류(거리표 초록·곡선표 파랑·기울기표 빨강), 모양은 자동/수정/수동.
+  - 평면: 선로 중심선, 교량·터널 구간, km 눈금, 표지판 위치(.freeobj 규칙 그대로: 왼쪽/오른쪽, 오프셋 x, 복선은 부본선 쪽까지).
+  - 종단: 레일면·지반선, 교량·터널 구간 막대, 표지판.
+  - 횡단: 선택한 표지판 자리의 레일·침목·지반(토공)과 템플릿 메시 윤곽, 오프셋 정보.
+  - 3D: 앞뒤 150m 레일과 표지판 템플릿 메시(CSV 를 직접 읽어 그림). 처음 열 때 만든다 — OpenGL 이 없으면 안내만 띄운다.
+  - 선형 파일에 좌표(X·Y)가 없으면(예전 정보 파일) 평면·종단·3D 는 안내만 띄우고 횡단은 선로 기준으로 그린다.
+- 의존성: PySide6, pyqtgraph, PyOpenGL(3D). Linux 에서는 libEGL·libGL·libxkbcommon·libxcb-* 등 Qt 런타임 라이브러리가 필요하다
+  (`apt-get install libegl1 libgl1 libgl1-mesa-dri libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0`).
+- 작업 스레드가 도는 동안은 파이썬 자동 GC 를 멈추고 GUI 스레드에서 직접 모은다. Qt 객체 쓰레기가 작업 스레드에서 지워지면 교착되기 때문.
 
 ## 경로
 
@@ -242,6 +251,8 @@ python -m pytest tests
   제표 파일과 생성 결과를 비교한다.
 - `tests/test_gui_smoke.py` 는 실제 Tk 창을 띄워 위젯 구성과 '작업 시작' → 생성 완료 흐름을 확인한다.
   tkinter가 없거나 디스플레이가 없으면 건너뛴다. 리눅스 서버/CI에서는 Xvfb로 실행한다.
+- `tests/test_qt_ui.py`, `tests/test_viewports.py` 는 pytest-qt 로 Qt 화면을 offscreen 으로 띄운다(conftest 가 `QT_QPA_PLATFORM=offscreen` 기본값).
+  PySide6 가 없으면 건너뛴다. offscreen 에는 OpenGL 이 없을 수 있어 3D 는 그때 건너뛴다 — 3D 화면을 직접 보려면 `QT_QPA_PLATFORM=xcb xvfb-run ...`.
 
 ```
 # Ubuntu: Xft(한글 폰트)를 지원하는 시스템 Tk 사용

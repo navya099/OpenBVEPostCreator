@@ -6,6 +6,8 @@ from PIL import ImageFont
 
 # 프로젝트 루트(bvepostcreator)를 import 경로에 추가
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+# Qt 화면 테스트는 창 없이 (OpenGL 3D 는 그리지 않고 만들기만 확인)
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 
 
 # Windows 전용 폰트(c:/windows/fonts/...)가 없는 환경에서 대신 쓸 한글 폰트
