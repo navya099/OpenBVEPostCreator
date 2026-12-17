@@ -81,8 +81,8 @@ def test_prerun_validation():
     assert '오프셋 설정' in logs[-1]
     state = _ready_state()
     assert PreRunSetup(FakeDialogs('고속철도', '곡선표'), state, logs.append).run() is False
-    assert 'INFO 파일' in logs[-1]
-    state = _ready_state(info_path='a.txt')
+    assert '선형 파일' in logs[-1]
+    state = _ready_state(alignment_path='a.txt')
     assert PreRunSetup(FakeDialogs('고속철도', '곡선표'), state, logs.append).run() is True
     assert (state.alignment_type, state.posttype) == ('고속철도', '곡선표')
 

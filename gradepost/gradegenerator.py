@@ -14,12 +14,12 @@ class GradeGenerator(BaseObjectGenerator):
     PATHS = GRADE_PATHS
 
     def build(self):
-        info_path = self.state.info_path
+        alignment_path = self.state.alignment_path
         # 전략 선택
-        builder = VIPPreprocessor.get_builder(info_path)
+        builder = VIPPreprocessor.get_builder(alignment_path)
 
         # 전처리 + vip데이터빌드
-        prepared = builder.preprocess(info_path)
+        prepared = builder.preprocess(alignment_path)
         vipdatas = builder.build(prepared)
 
         # object데이터 빌드

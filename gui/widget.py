@@ -263,7 +263,7 @@ class GUIWidget:
 
         self._icon_button(file_frame, "대상 디렉터리 설정",    self.on_select_target_directory, "Secondary.TButton")
         self._icon_button(file_frame, "구조물 엑셀 파일 선택", self.on_select_excel,            "Secondary.TButton")
-        self._icon_button(file_frame, "INFO 경로 선택",        self.on_select_infopath,         "Secondary.TButton")
+        self._icon_button(file_frame, "선형 파일 선택",        self.on_select_alignment_path,         "Secondary.TButton")
 
         # ─ 고급 설정 ─
         tk.Frame(right, bg=COLORS["border"], height=1).pack(fill="x", pady=8)
@@ -520,5 +520,5 @@ class GUIWidget:
     def on_set_track(self):
         self.controller.set_track()
 
-    def on_select_infopath(self):
-        self.controller.set_infopath()
+    def on_select_alignment_path(self):
+        self.controller.set_alignment_path()

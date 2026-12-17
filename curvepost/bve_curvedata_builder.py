@@ -1,4 +1,4 @@
-from common.file_io import try_read_file
+from common.alignment import curve_rows
 from curvepost.base_builder import CurveDATABuilder
 from curvepost.curve_util import CurveDirection, cant_to_mm
 
@@ -10,7 +10,7 @@ class BVECURVEDATABuilder(CurveDATABuilder):
     def preprocess(self, data):
         """전처리 메서드"""
         from curvepost.preprocessor import CurvePreprocessor
-        lines = try_read_file(data)
+        lines = curve_rows(data)
         lines = CurvePreprocessor.remove_duplicate_radius(lines)
         return CurvePreprocessor.process_sections(lines)
 

@@ -14,12 +14,12 @@ class CurveGenerator(BaseObjectGenerator):
     PATHS = CURVE_PATHS
 
     def build(self):
-        info_path = self.state.info_path
+        alignment_path = self.state.alignment_path
         # 전략 선택
-        builder = CurvePreprocessor.get_builder(info_path)
+        builder = CurvePreprocessor.get_builder(alignment_path)
 
         # 전처리 + ip데이터빌드
-        prepared = builder.preprocess(info_path)
+        prepared = builder.preprocess(alignment_path)
         ipdatas = builder.build(prepared)
 
         # object데이터 빌드

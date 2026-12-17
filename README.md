@@ -16,12 +16,24 @@ common/
   generator_factory.py  제표 종류 → 제너레이터 매핑
   output_manager.py     .freeobj 구문/인덱스 파일 생성 + 결과 복사 공통 클래스
   bve_syntax.py         .freeobj 한 줄 생성, 회전/트랙모드 검증 등 BVE 구문 헬퍼
+  alignment.py          선형 파일(bve_alignment.txt) 읽기 → 곡선/기울기 행
   info_format.py        정보 파일(.txt=BVE / .xlsx=Civil3D) 판별
 kmpost/ curvepost/ gradepost/   제표별 빌더·프로세서·출력 매니저
 infrastructure/         파일/CSV/DXF→이미지/구조물 엑셀 처리
 gui/                    Tk 위젯 및 대화상자
 tests/                  pytest
 ```
+
+## 입력 (선형 파일)
+
+- 곡선표·기울기표는 **선형 파일 `bve_alignment.txt` 하나**를 읽는다. [bveparser](https://github.com/navya099/bveparser) 가 노선(route.csv)을 파싱해 만드는 산출물이다.
+  - 형식: 헤더 `측점,X,Y,Z,Bearing,Radius,Cant,Pitch,height` + 25m 블록마다 한 줄. 곡선표는 (측점, Radius, Cant[m]), 기울기표는 (측점, Pitch[‰])만 쓴다.
+  - 측점은 노선 전체의 절대 측점이다. `$Include(파일:오프셋)` 으로 들어간 구간도 오프셋이 반영된 값이므로, **구조물 엑셀도 같은 절대 측점**으로 맞춰야 한다.
+- 예전 입력(헤더 없는 `curve_info.txt`/`pitch_info.txt`, Civil3D `.xlsx`)도 그대로 읽힌다 (`common/alignment.py` 가 헤더로 판별).
+- 화면의 "선형 파일 선택" 버튼으로 고른다 (예전 "정보 파일").
+- 샘플 검증: `tests/test_yongmun_alignment.py` 가 myopenbveroutes 용문홍천 노선을 bveparser 로 파싱한 선형 파일(`tests/fixtures/yongmun_hongcheon/`)과
+  예전 curve_info/pitch_info 결과를 비교한다. 덕소~용문 접속부와, include 오프셋(59057.455) 때문에 25m 블록 경계를 넘는 VIP 5곳(+25m)만 다르며 선형 파일 쪽이 실제 노선과 맞다.
+  - 참고: bveparser 를 Linux 에서 돌릴 때는 노선의 `$Include(a\b.txt)` 경로 구분자를 `/` 로 바꿔야 한다.
 
 ## 경로
 
@@ -68,7 +80,7 @@ tests/                  pytest
 - 기울기표: 종곡선 DXF(`BVC/VIP/EVC.dxf`)는 준고속·고속철도만, 터널·도시철도 기울기표 이미지는 코드에서 새로 그린다.
   곡선표 터널용 반경 이미지도 코드에서 새로 그린다 (`곡선표-터널용.dxf` 없음).
 - 준고속·고속철도 곡선표 AI 템플릿의 `C : 150` 은 자리 표시다. 생성할 때 `150` 을 지우고 그 IP의 실제 캔트(mm)를 쓴다. 캔트 정보가 없으면(0) `C : 0`.
-- 곡선 정보 파일(curve_info)의 캔트는 m 단위(0.14 = 140mm)로 읽어 mm로 바꾼다. 1 이상 값은 이미 mm로 본다.
+- 선형 파일(및 예전 curve_info)의 캔트는 m 단위(0.14 = 140mm)로 읽어 mm로 바꾼다. 1 이상 값은 이미 mm로 본다.
 
 ## 부품 조립식 템플릿
 

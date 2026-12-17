@@ -2,6 +2,7 @@
 
 샘플: myopenbveroutes/용산목포KTX
   - 호남고속철도/info/curve_info.txt, pitch_info.txt : 샘플 제표를 만든 원본 선형 정보 (25m 간격)
+    선형 파일(bve_alignment.txt)로 합쳐 넣어도 같은 결과여야 한다 (source='alignment')
   - 호남고속선.txt 에서 제표 파일을 오프셋 124625 로 Include → 파일 안 위치 = 표지판 글자 = 노선 측점
 """
 import collections
@@ -64,6 +65,20 @@ def _kinds(path):
 
 
 @pytest.fixture(scope='module')
+def alignment_file(tmp_path_factory):
+    """curve_info + pitch_info → bveparser 의 bve_alignment.txt 형식 (좌표·방위·높이는 0)"""
+    curves = [ln.split(',') for ln in (FIX / 'curve_info.txt').read_text(encoding='utf-8').split()]
+    pitches = [ln.split(',') for ln in (FIX / 'pitch_info.txt').read_text(encoding='utf-8').split()]
+    lines = ['측점,X,Y,Z,Bearing,Radius,Cant,Pitch,height']
+    for (sta, radius, cant), (sta2, pitch) in zip(curves, pitches):
+        assert sta == sta2
+        lines.append(f'{float(sta)},0.0,0.0,0.0,0.0,{radius},{cant},{pitch},0.0')
+    path = tmp_path_factory.mktemp('a') / 'bve_alignment.txt'
+    path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    return str(path)
+
+
+@pytest.fixture(scope='module')
 def structure_excel(tmp_path_factory):
     path = tmp_path_factory.mktemp('s') / 'structure.xlsx'
     with pd.ExcelWriter(path) as w:
@@ -77,11 +92,14 @@ def structure_excel(tmp_path_factory):
     ('기울기표', '오송공주', 0, 45000, 5246),
     ('거리표', '정읍광주', 132000, 182434.49, 6573),
 ])
-def test_matches_honam_hsr_sample(kind, prefix, start, end, first_index, structure_excel, tmp_path, fallback_font):
+@pytest.mark.parametrize('source', ['info', 'alignment'])
+def test_matches_honam_hsr_sample(kind, prefix, start, end, first_index, source, alignment_file, structure_excel,
+                                  tmp_path, fallback_font):
     target = tmp_path / 'BVE' / 'Object' / 'x'
     state = AppState(start_station=start, end_station=end, alignment_type='고속철도', posttype=kind,
                      structure_excel_path=structure_excel, target_directory=str(target),
-                     start_index=first_index, info_path=INFO[kind],
+                     start_index=first_index,
+                     alignment_path=alignment_file if source == 'alignment' and INFO[kind] else INFO[kind],
                      offset={'토공': (0, 0), '교량': (0, 0), '터널': (0, 0)}, track_mode='double',
                      track_direction={'main': 1, 'sub': -1}, track_index={'main': 0, 'sub': 1})
     logs = []

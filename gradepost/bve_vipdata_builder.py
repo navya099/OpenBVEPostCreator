@@ -1,6 +1,6 @@
 import statistics
 
-from common.file_io import try_read_file
+from common.alignment import pitch_rows
 from gradepost.pitch_util import calculate_vertical_curve_radius, get_vertical_curve_type
 
 from gradepost.vip_builder import VIPDATABuilder
@@ -12,7 +12,7 @@ class BVEVIPDATABuilder(VIPDATABuilder):
     def preprocess(self, data):
         """전처리 메서드"""
         from gradepost.preprocessor import VIPPreprocessor
-        lines = try_read_file(data)
+        lines = pitch_rows(data)
         lines = VIPPreprocessor.remove_duplicate_pitch(lines)
         return VIPPreprocessor.create_sections(lines)
 

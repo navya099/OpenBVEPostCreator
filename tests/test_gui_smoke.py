@@ -44,8 +44,10 @@ class FakeDialogs(DialogService):
 
     def select_file(self, title, file_ext):
         self.calls.append(('file', title))
-        # file 이 dict 이면 대화상자 제목으로 고른다 (구조물 파일 / info 파일)
-        return self.file.get(title) if isinstance(self.file, dict) else self.file
+        # file 이 dict 이면 대화상자 제목에 들어 있는 키로 고른다 (구조물 파일 / 선형 파일)
+        if isinstance(self.file, dict):
+            return next((v for k, v in self.file.items() if k in title), None)
+        return self.file
 
     def select_directory(self, title):
         self.calls.append(('directory', title))
@@ -177,7 +179,7 @@ def test_main_window_builds(make_app):
     app = make_app(FakeDialogs())
     texts = _texts(app)
     for expected in ['시작 측점', '끝 측점', '파정 값', '역방향 시작 측점', '시작 인덱스', '역방향', '파정 사용',
-                     '대상 디렉터리 설정', '구조물 엑셀 파일 선택', 'INFO 경로 선택', '선로 설정', '오프셋 설정',
+                     '대상 디렉터리 설정', '구조물 엑셀 파일 선택', '선형 파일 선택', '선로 설정', '오프셋 설정',
                      '작업 시작', '종료']:
         assert any(expected in t for t in texts), expected
     assert app.title() == 'BVE 선로제표 생성기'
@@ -211,12 +213,15 @@ def test_full_run_through_gui(posttype, make_app, tmp_path, fallback_font):
     with pd.ExcelWriter(excel) as w:
         pd.DataFrame([['A교', 1100, 1300, 200]]).to_excel(w, sheet_name='교량', header=False, index=False)
         pd.DataFrame([['B터널', 1500, 2100, 600]]).to_excel(w, sheet_name='터널', header=False, index=False)
-    curve = tmp_path / 'curve.txt'
-    curve.write_text('0,0,0\n1000,-900,60\n1100,-600,80\n1300,-900,60\n1400,0,0\n1600,700,50\n1900,0,0\n')
+    curve = tmp_path / 'bve_alignment.txt'
+    curve.write_text('측점,X,Y,Z,Bearing,Radius,Cant,Pitch,height\n' + ''.join(
+        f'{s},0,0,0,0,{r},{c},0,0\n' for s, r, c in
+        [(0, 0, 0), (1000, -900, 60), (1100, -600, 80), (1300, -900, 60), (1400, 0, 0), (1600, 700, 50), (1900, 0, 0)]),
+        encoding='utf-8')
     target = tmp_path / 'BVE' / 'Object' / 'post'
     target.mkdir(parents=True)
     dialogs = FakeDialogs(
-        directory=str(target), file={'구조물 파일': str(excel), 'info 파일 선택': str(curve)},
+        directory=str(target), file={'구조물 파일': str(excel), '선형 파일': str(curve)},
         options=['도시철도', posttype],
         offset={'토공': (3.3, 0), '교량': (3.0, 0), '터널': (4.5, 0)},
         track={'mode': 'single', 'direction': {'main': -1, 'sub': None}, 'distance': 0,
@@ -227,7 +232,7 @@ def test_full_run_through_gui(posttype, make_app, tmp_path, fallback_font):
     # 입력란: 시작 측점, 끝 측점, 파정 값, 역방향 시작 측점, 시작 인덱스 순
     _type(app, 시작_측점=900, 끝_측점=2200, 시작_인덱스=100)
 
-    for text in ['대상 디렉터리 설정', '구조물 엑셀 파일 선택', 'INFO 경로 선택', '오프셋 설정', '선로 설정']:
+    for text in ['대상 디렉터리 설정', '구조물 엑셀 파일 선택', '선형 파일 선택', '오프셋 설정', '선로 설정']:
         _button(app, text).invoke()
     run = _button(app, '작업 시작')
     run.invoke()

@@ -45,8 +45,8 @@ class AppController:
     def set_target_directory(self):
         self.select_directory('target_directory', '대상 디렉토리')
 
-    def set_infopath(self):
-        self.select_file('info_path', 'info 파일 선택', '*.*')
+    def set_alignment_path(self):
+        self.select_file('alignment_path', '선형 파일(bve_alignment.txt) 선택', '*.*')
 
     def prepare(self) -> bool:
         """사전작업 (노선/제표 선택, 설정 검증). 대화상자를 띄우므로 GUI(메인) 스레드에서 호출."""

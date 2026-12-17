@@ -4,7 +4,7 @@ from enum import Enum
 
 class InfoFormat(Enum):
     """선형 정보 파일 형식"""
-    BVE = 'BVE'          # .txt (BVE 구문에서 추출한 측점,값 목록)
+    BVE = 'BVE'          # .txt (bveparser 의 bve_alignment.txt, 또는 예전 curve_info·pitch_info)
     CIVIL3D = 'CIVIL3D'  # .xlsx (Civil3D 보고서)
 
 

@@ -46,7 +46,7 @@ def test_generate_with_assets(kind, alignment, inputs, tmp_path, fallback_font):
     target = tmp_path / 'BVE' / 'Object' / 'post'
     state = AppState(start_station=900, end_station=2200, alignment_type=alignment, posttype=kind,
                      structure_excel_path=inputs['excel'], target_directory=str(target), start_index=100,
-                     info_path=inputs[kind],
+                     alignment_path=inputs[kind],
                      offset={'토공': (3.3, 0), '교량': (3.0, 0), '터널': (4.5, 0)},
                      track_mode='single', track_direction={'main': -1, 'sub': None},
                      track_index={'main': 0, 'sub': None})
@@ -77,7 +77,7 @@ def test_metro_curve_images_are_drawn(inputs, tmp_path, fallback_font):
     target = tmp_path / 'target'
     state = AppState(start_station=900, end_station=2200, alignment_type='도시철도', posttype='곡선표',
                      structure_excel_path=inputs['excel'], target_directory=str(target), start_index=100,
-                     info_path=inputs['곡선표'],
+                     alignment_path=inputs['곡선표'],
                      offset={'토공': (3.3, 0), '교량': (3.0, 0), '터널': (4.5, 0)},
                      track_mode='single', track_direction={'main': -1, 'sub': None},
                      track_index={'main': 0, 'sub': None})

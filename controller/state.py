@@ -21,7 +21,7 @@ class AppState:
     track_mode: str = ''                # 'single' | 'double'
     track_direction: dict | None = None  # {'main': -1|1, 'sub': -1|1|None}
     track_index: dict | None = None      # {'main': int, 'sub': int|None}
-    info_path: str = ''
+    alignment_path: str = ''
 
     @property
     def effective_brokenchain(self) -> float:

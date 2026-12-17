@@ -55,8 +55,8 @@ class PreRunSetup:
             missing.append("오프셋 설정")
         if not self.state.track_mode or not self.state.track_direction or not self.state.track_index:
             missing.append("선로 설정")
-        if self.state.posttype in ('곡선표', '기울기표') and not self.state.info_path:
-            missing.append("INFO 파일")
+        if self.state.posttype in ('곡선표', '기울기표') and not self.state.alignment_path:
+            missing.append("선형 파일(bve_alignment.txt)")
 
         if missing:
             self.log(f"❌ 다음 설정이 필요합니다: {', '.join(missing)}")
