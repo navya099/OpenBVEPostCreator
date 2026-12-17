@@ -165,12 +165,41 @@ def split_base_plate(blocks):
     return out
 
 
+def split_pole_faces(blocks):
+    """재질 없는 블록에 기둥 면(기둥 외곽 안)과 표지판 면이 섞여 있으면 둘로 나눈다 (도시철도 거리표:
+    판 옆면·브래킷과 기둥 밑면이 한 블록)"""
+    poles = [b for b in blocks if b.texture in POLE_TEXTURES and b.vertices
+             and b.bbox()[1][1] - b.bbox()[1][0] >= 0.5]
+    if not poles:
+        return blocks
+    radius = max(math.hypot(v[0], v[2]) for b in poles for v in b.vertices) + 0.002
+    low = min(b.bbox()[1][0] for b in poles) - 0.01
+    high = max(b.bbox()[1][1] for b in poles) + 0.01
+    out = []
+    for b in blocks:
+        if b.texture is not None or not b.vertices or getattr(b, 'base_plate', False):
+            out.append(b)
+            continue
+        inside = {i for i, f in enumerate(b.faces)
+                  if all(math.hypot(b.vertices[v][0], b.vertices[v][2]) <= radius
+                         and low <= b.vertices[v][1] <= high for v in f)}
+        if not inside or len(inside) == len(b.faces):
+            out.append(b)
+            continue
+        out.extend([_sub_block(b, inside), _sub_block(b, set(range(len(b.faces))) - inside)])
+    return out
+
+
 def classify(blocks, wall=False):
     """블록 → 역할(기초/기둥/표지판). 벽 부착(터널)은 전부 표지판."""
     roles = {}
     if wall:
         return {i: '표지판' for i, b in enumerate(blocks) if b.vertices}
     poles = [b for b in blocks if b.texture in POLE_TEXTURES and b.vertices]
+    bottom = min((b.bbox()[1][0] for b in poles), default=0.0)
+    # 기둥 재질이어도 기둥 아래 끝에서 시작하지 않는 짧은 블록은 표지판 브래킷 (도시철도 거리표)
+    brackets = {id(b) for b in poles if b.bbox()[1][0] > bottom + 0.05 and b.bbox()[1][1] - b.bbox()[1][0] < 0.5}
+    poles = [b for b in poles if id(b) not in brackets]
     pole_box = None
     if poles:
         boxes = [b.bbox() for b in poles]
@@ -181,7 +210,7 @@ def classify(blocks, wall=False):
         box = b.bbox()
         if b.texture in FOUNDATION_TEXTURES or getattr(b, 'base_plate', False):
             roles[i] = '기초'
-        elif b.texture in POLE_TEXTURES:
+        elif b.texture in POLE_TEXTURES and id(b) not in brackets:
             roles[i] = '기둥'
         elif pole_box and b.texture is None and all(
                 pole_box[k][0] - 0.01 <= box[k][0] and box[k][1] <= pole_box[k][1] + 0.01 for k in range(3)):
@@ -301,7 +330,7 @@ def split(directory):
         if not any(b.vertices for b in blocks):   # 빈 템플릿 (일반철도 CP·PC): 통짜 CSV 그대로 둔다
             continue
         if signrules.mount_of(name) != '벽':
-            blocks = split_base_plate(blocks)
+            blocks = split_pole_faces(split_base_plate(blocks))
         roles = classify(blocks, wall=signrules.mount_of(name) == '벽')
         sign_texture = f'{name.split("_")[0]}.png'
         entries = []
@@ -445,6 +474,8 @@ def sign_config(templates):
                     above.setdefault(key, []).append((mount, round(_box(blocks)[1][1] - top, 3)))
                 continue
             if kind == '거리표' and mount == '벽':
+                if _is_flag(t):   # 벽과 직각으로 내민 판 (도시철도)
+                    sizes.setdefault(f'{key}_벽', {}).setdefault(plate_size(blocks), []).append(t.name)
                 continue
             sizes.setdefault(key, {}).setdefault(plate_size(blocks), []).append(t.name)
             if mount == '기둥측면':   # 교량: 판이 기둥 축 가운데인가
@@ -454,6 +485,9 @@ def sign_config(templates):
     side = _side_material(templates)
     if side:
         config['옆면'] = side
+    side = _side_mount(templates, kind) if '기둥방식' not in config else None
+    if side:   # 판이 기둥 옆에 떨어져 축 평면에 선다 (도시철도 거리표)
+        config.update(side)
     front = _front_mount(templates, kind) if '기둥방식' not in config else None
     if front:   # 판이 기둥 축에서 벗어나 기둥 앞·뒤 면에 붙는다 (일반철도 곡선표)
         config.update(front['설정'])
@@ -466,7 +500,13 @@ def sign_config(templates):
                         above.setdefault(key, []).append((signrules.mount_of(t.name), round(_box(blocks)[1][1] - t.pole_top(), 3)))
                         break
     walls = [t for t in templates.values() if signrules.mount_of(t.name) == '벽']
-    if kind != '거리표' and walls and all(not t.plate_blocks('표지면') for t in walls):
+    if True not in v_found:   # 벽 V 자가 아니면 기본값의 V 설정을 뺀다
+        if config.get('벽방식') == 'V':
+            del config['벽방식']
+        if '기둥방식' not in config or config['기둥방식'] != 'V':
+            for k in ('벽_간격', 'V각'):
+                config.pop(k, None)
+    if walls and True not in v_found and all(_is_flag(t) for t in walls):
         config['벽방식'] = '깃발'   # 벽에 붙는 표지면 없이 판만 벽과 직각으로 (일반철도 기울기표 터널)
     if True in v_found:     # 벽 V 자
         config['벽방식'] = 'V'
@@ -520,6 +560,37 @@ def _side_material(templates):
         return None
     others = [x for x in textures if x not in images]
     return _common(others) if others else None
+
+
+def _is_flag(template):
+    """터널 템플릿에서 벽에 붙는 표지면이 없거나, 표지면이 벽과 직각(법선이 z)인가"""
+    blocks = template.plate_blocks('표지면')
+    return not blocks or abs(main_face(blocks)[0][2]) > 0.9
+
+
+def _side_mount(templates, kind):
+    """기둥 판이 모두 기둥 축 평면에서 기둥 옆(선로 쪽)에 떨어져 서 있으면 그 치수, 아니면 None
+    → {기둥방식 '옆', 두께, 기둥_판_간격}"""
+    thick, gaps = [], []
+    for t in templates.values():
+        mount = signrules.mount_of(t.name)
+        if mount == '벽':
+            continue
+        part, _ = next((p, q) for p, q in t.entries if p.role == '기둥')
+        radius = pole_size(part)[1] / 2
+        for name, _ in _plate_names(kind, t.name, mount):
+            blocks = t.plate_blocks(name)
+            if not blocks:
+                continue
+            normal, _ = main_face(blocks)
+            box = _box(blocks)
+            if abs(normal[2]) < 0.9 or box[0][0] <= radius:
+                return None
+            thick.append(round(box[2][1] - box[2][0], 3))
+            gaps.append(round(box[0][0] - radius, 3))
+    if not thick:
+        return None
+    return {'기둥방식': '옆', '두께': _common(thick), '기둥_판_간격': _common(gaps)}
 
 
 def _front_mount(templates, kind):
