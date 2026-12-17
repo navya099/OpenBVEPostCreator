@@ -28,11 +28,15 @@ tests/                  pytest
 
 - 곡선표·기울기표는 **선형 파일 `bve_alignment.txt` 하나**를 읽는다. [bveparser](https://github.com/navya099/bveparser) 가 노선(route.csv)을 파싱해 만드는 산출물이다.
   - 형식: 헤더 `측점,X,Y,Z,Bearing,Radius,Cant,Pitch,height` + 25m 블록마다 한 줄. 곡선표는 (측점, Radius, Cant[m]), 기울기표는 (측점, Pitch[‰])만 쓴다.
-  - 측점은 노선 전체의 절대 측점이다. `$Include(파일:오프셋)` 으로 들어간 구간도 오프셋이 반영된 값이므로, **구조물 엑셀도 같은 절대 측점**으로 맞춰야 한다.
+  - 측점은 노선 전체의 절대 측점이다. `$Include(파일:오프셋)` 으로 들어간 구간도 오프셋이 반영된 값이다.
+- 구조물 엑셀이 구간 측점(Include 전 측점)이면 화면의 **"구조물 측점 보정"** 에 그 구간의 Include 오프셋을 넣는다.
+  엑셀 측점 + 보정값 = 노선 측점으로 교량·터널을 판정한다. 표지판 글자(파정)와는 무관하고, 파정·역방향 처리는 보정된 측점 위에서 한다.
+  엑셀이 구간별로 따로 있으면 구간마다 나눠 실행한다.
 - 예전 입력(헤더 없는 `curve_info.txt`/`pitch_info.txt`, Civil3D `.xlsx`)도 그대로 읽힌다 (`common/alignment.py` 가 헤더로 판별).
 - 화면의 "선형 파일 선택" 버튼으로 고른다 (예전 "정보 파일").
 - 샘플 검증: `tests/test_yongmun_alignment.py` 가 myopenbveroutes 용문홍천 노선을 bveparser 로 파싱한 선형 파일(`tests/fixtures/yongmun_hongcheon/`)과
   예전 curve_info/pitch_info 결과를 비교한다. 덕소~용문 접속부와, include 오프셋(59057.455) 때문에 25m 블록 경계를 넘는 VIP 5곳(+25m)만 다르며 선형 파일 쪽이 실제 노선과 맞다.
+  - 같은 테스트가 노선의 구간 측점 구조물 엑셀 + 보정값 59057.455 로 구조물 판정이 예전 결과와 같은지도 본다 (보정 0 이면 교량·터널을 못 찾는다).
   - 참고: bveparser 를 Linux 에서 돌릴 때는 노선의 `$Include(a\b.txt)` 경로 구분자를 `/` 로 바꿔야 한다.
 
 ## 경로

@@ -7,9 +7,11 @@ from model.stationdata import StationData
 class StructureProcessor:
     """구조물처리 프로세서"""
 
-    def __init__(self, filepath):
+    def __init__(self, filepath, station_offset=0.0):
         self.structure_list = {}
         self.filepath = filepath
+        # 엑셀 측점을 노선 측점으로 옮기는 값 ($Include 오프셋 등). 표지판 글자(파정)와는 무관하다.
+        self.station_offset = float(station_offset or 0.0)
 
     def process_structure(self, brokenchain):
         self.find_structure_section()
@@ -26,15 +28,15 @@ class StructureProcessor:
         if not df_bridge.empty and df_bridge.shape[1] >= 4:
             df_bridge.columns = ['br_NAME', 'br_START_STA', 'br_END_STA', 'br_LENGTH']
             for _, row in df_bridge.iterrows():
-                start = StationData(origin_sta=row['br_START_STA'])
-                end = StationData(origin_sta=row['br_END_STA'])
+                start = StationData(origin_sta=row['br_START_STA'] + self.station_offset)
+                end = StationData(origin_sta=row['br_END_STA'] + self.station_offset)
                 self.structure_list['bridge'].append((start, end))
 
         if not df_tunnel.empty and df_tunnel.shape[1] >= 4:
             df_tunnel.columns = ['tn_NAME', 'tn_START_STA', 'tn_END_STA', 'tn_LENGTH']
             for _, row in df_tunnel.iterrows():
-                start = StationData(origin_sta=row['tn_START_STA'])
-                end = StationData(origin_sta=row['tn_END_STA'])
+                start = StationData(origin_sta=row['tn_START_STA'] + self.station_offset)
+                end = StationData(origin_sta=row['tn_END_STA'] + self.station_offset)
                 self.structure_list['tunnel'].append((start, end))
 
     def define_bridge_tunnel_at_station(self, sta):

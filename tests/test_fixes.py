@@ -42,6 +42,22 @@ def test_structure_processor_with_empty_tunnel_sheet(tmp_path):
     assert sp.define_bridge_tunnel_at_station(250) == '토공'
 
 
+def test_structure_processor_station_offset(tmp_path):
+    """구조물 측점 보정: 엑셀 측점 + 보정값 = 노선 측점 (파정은 그 위에 더해진다)"""
+    path = tmp_path / 's.xlsx'
+    with pd.ExcelWriter(path) as w:
+        pd.DataFrame([['A교', 100, 200, 100]]).to_excel(w, sheet_name='교량', header=False, index=False)
+        pd.DataFrame([['B터널', 300, 400, 100]]).to_excel(w, sheet_name='터널', header=False, index=False)
+    sp = StructureProcessor(str(path), station_offset=1000)
+    sp.process_structure(0)
+    assert sp.define_bridge_tunnel_at_station(150) == '토공'
+    assert sp.define_bridge_tunnel_at_station(1150) == '교량'
+    assert sp.define_bridge_tunnel_at_station(1350) == '터널'
+    sp = StructureProcessor(str(path), station_offset=1000)
+    sp.process_structure(10)
+    assert sp.define_bridge_tunnel_at_station(1205) == '교량'
+
+
 def test_c3d_builder_keeps_last_vip(tmp_path):
     path = tmp_path / 'v.xlsx'
     cols = ['번호', 'PVI 측점', '종단 진입부 경사', '종단 진출부 경사', '종단 원곡선 유형', '종단 원곡선 길이', '원곡선 반지름']

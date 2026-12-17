@@ -206,6 +206,7 @@ class GUIWidget:
         self.brokenchain_var   = tk.DoubleVar(value=0.0)
         self.reverse_start_station_var = tk.DoubleVar(value=0.0)
         self.start_index_var   = tk.IntVar(value=4025)
+        self.structure_offset_var = tk.DoubleVar(value=0.0)
 
         self._field_row(station_grid, 0, "시작 측점", self.start_station_var, "설계측점 (노선 파일 기준)")
         self._field_row(station_grid, 1, "끝 측점", self.end_station_var, "설계측점")
@@ -214,6 +215,8 @@ class GUIWidget:
         self.reverse_start_entry = self._field_row(
             station_grid, 3, "역방향 시작 측점", self.reverse_start_station_var, "설계 끝 지점의 운영측점")
         self._field_row(station_grid, 4, "시작 인덱스", self.start_index_var, ".freeobj 첫 번호")
+        self._field_row(station_grid, 5, "구조물 측점 보정", self.structure_offset_var,
+                        "구조물 엑셀 측점 + 보정값 = 노선 측점")
 
         # 표지판에 적힐 측점(운영측점) 미리보기
         self.station_preview = tk.Label(
@@ -432,6 +435,7 @@ class GUIWidget:
             "isbrokenchain": use_bc,
             "brokenchain":   number(self.brokenchain_var, "파정 값") if use_bc else 0.0,
             "start_index":   number(self.start_index_var, "시작 인덱스", int),
+            "structure_station_offset": number(self.structure_offset_var, "구조물 측점 보정"),
         }
 
     # ── 헬퍼: 아이콘 버튼 ────────────────────────────────────────────────

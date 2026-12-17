@@ -88,7 +88,8 @@ class BaseObjectGenerator:
             self.log(f"⚠️ CSV가 참조하지만 없는 텍스처 {len(result.missing)}개: {', '.join(result.missing)}")
 
     def load_structures(self):
-        processor = StructureProcessor(self.state.structure_excel_path)
+        processor = StructureProcessor(self.state.structure_excel_path,
+                                        station_offset=self.state.structure_station_offset)
         processor.process_structure(self.brokenchain)
         return processor
 

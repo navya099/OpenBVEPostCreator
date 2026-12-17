@@ -125,11 +125,11 @@ def _disabled(btn):
     return btn.instate(['disabled'])
 
 
-FIELDS = ['시작 측점', '끝 측점', '파정 값', '역방향 시작 측점', '시작 인덱스']
+FIELDS = ['시작 측점', '끝 측점', '파정 값', '역방향 시작 측점', '시작 인덱스', '구조물 측점 보정']
 
 
 def _entry(app, name):
-    """입력란 (화면 순서: 시작 측점, 끝 측점, 파정 값, 역방향 시작 측점, 시작 인덱스)"""
+    """입력란 (화면 순서: 시작 측점, 끝 측점, 파정 값, 역방향 시작 측점, 시작 인덱스, 구조물 측점 보정)"""
     entries = [w for w in _walk(app) if isinstance(w, tk.Entry)]
     return entries[FIELDS.index(name)]
 
@@ -178,7 +178,7 @@ def make_app(monkeypatch):
 def test_main_window_builds(make_app):
     app = make_app(FakeDialogs())
     texts = _texts(app)
-    for expected in ['시작 측점', '끝 측점', '파정 값', '역방향 시작 측점', '시작 인덱스', '역방향', '파정 사용',
+    for expected in ['시작 측점', '끝 측점', '파정 값', '역방향 시작 측점', '시작 인덱스', '구조물 측점 보정', '역방향', '파정 사용',
                      '대상 디렉터리 설정', '구조물 엑셀 파일 선택', '선형 파일 선택', '선로 설정', '오프셋 설정',
                      '작업 시작', '종료']:
         assert any(expected in t for t in texts), expected
@@ -230,7 +230,7 @@ def test_full_run_through_gui(posttype, make_app, tmp_path, fallback_font):
     app = make_app(dialogs)
 
     # 입력란: 시작 측점, 끝 측점, 파정 값, 역방향 시작 측점, 시작 인덱스 순
-    _type(app, 시작_측점=900, 끝_측점=2200, 시작_인덱스=100)
+    _type(app, 시작_측점=900, 끝_측점=2200, 시작_인덱스=100, 구조물_측점_보정=0)
 
     for text in ['대상 디렉터리 설정', '구조물 엑셀 파일 선택', '선형 파일 선택', '오프셋 설정', '선로 설정']:
         _button(app, text).invoke()

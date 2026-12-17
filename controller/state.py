@@ -22,6 +22,7 @@ class AppState:
     track_direction: dict | None = None  # {'main': -1|1, 'sub': -1|1|None}
     track_index: dict | None = None      # {'main': int, 'sub': int|None}
     alignment_path: str = ''
+    structure_station_offset: float = 0.0  # 구조물 엑셀 측점 + 이 값 = 노선(선형 파일) 측점
 
     @property
     def effective_brokenchain(self) -> float:
