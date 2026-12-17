@@ -112,6 +112,59 @@ def parse_blocks(path):
     return [Block(b) for b in blocks]
 
 
+def _sub_block(block, face_ids):
+    """블록에서 그 면들만 뽑은 새 블록 (꼭짓점·텍스처 좌표 번호를 다시 매긴다)"""
+    used = sorted({i for f in face_ids for i in block.faces[f]})
+    index = {old: new for new, old in enumerate(used)}
+    lines, vertex, face = [], 0, 0
+    for line in block.lines:
+        p = [x.strip() for x in line.split(',')]
+        key = p[0].lower()
+        if key == 'addvertex':
+            if vertex in index:
+                lines.append(line)
+            vertex += 1
+        elif key in ('addface', 'addface2'):
+            if face in face_ids:
+                lines.append(f'{p[0]}, ' + ', '.join(str(index[int(x)]) for x in p[1:] if x) + ',')
+            face += 1
+        elif key == 'settexturecoordinates':
+            if int(p[1]) in index:
+                lines.append(f'{p[0]}, {index[int(p[1])]}, ' + ', '.join(x for x in p[2:] if x) + ',')
+        else:
+            lines.append(line)
+    return Block(lines)
+
+
+def split_base_plate(blocks):
+    """기둥 블록에 섞인 바닥 판(교량 앵커 판: 기둥 아래 끝 높이에서 기둥 반지름 밖으로 나간 면)을 떼어
+    기초 블록으로 (고속철도 기울기표 교량). 없으면 그대로."""
+    poles = [b for b in blocks if b.texture in POLE_TEXTURES and b.vertices]
+    if not poles:
+        return blocks
+    bottom = min(v[1] for b in poles for v in b.vertices)
+    shaft = [v for b in poles for v in b.vertices if v[1] > bottom + 0.05]
+    if not shaft:
+        return blocks
+    radius = max(math.hypot(v[0], v[2]) for v in shaft)
+    out = []
+    for b in blocks:
+        if not b.vertices or not (b.texture in POLE_TEXTURES or b.texture is None):
+            out.append(b)
+            continue
+        base = [i for i, f in enumerate(b.faces)
+                if all(b.vertices[k][1] <= bottom + 0.001 for k in f)
+                and any(math.hypot(b.vertices[k][0], b.vertices[k][2]) > radius + 0.005 for k in f)]
+        if not base:
+            out.append(b)
+            continue
+        plate = _sub_block(b, set(base))
+        plate.base_plate = True
+        rest = [i for i in range(len(b.faces)) if i not in base]
+        out.extend([plate, _sub_block(b, set(rest))] if rest else [plate])
+    return out
+
+
 def classify(blocks, wall=False):
     """블록 → 역할(기초/기둥/표지판). 벽 부착(터널)은 전부 표지판."""
     roles = {}
@@ -126,7 +179,7 @@ def classify(blocks, wall=False):
         if not b.vertices:
             continue
         box = b.bbox()
-        if b.texture in FOUNDATION_TEXTURES:
+        if b.texture in FOUNDATION_TEXTURES or getattr(b, 'base_plate', False):
             roles[i] = '기초'
         elif b.texture in POLE_TEXTURES:
             roles[i] = '기둥'
@@ -247,6 +300,8 @@ def split(directory):
         blocks = parse_blocks(path)
         if not any(b.vertices for b in blocks):   # 빈 템플릿 (일반철도 CP·PC): 통짜 CSV 그대로 둔다
             continue
+        if signrules.mount_of(name) != '벽':
+            blocks = split_base_plate(blocks)
         roles = classify(blocks, wall=signrules.mount_of(name) == '벽')
         sign_texture = f'{name.split("_")[0]}.png'
         entries = []
@@ -487,7 +542,9 @@ def _front_mount(templates, kind):
             blocks = t.plate_blocks(name)
             if blocks:
                 b = _box(blocks)
-                centred.setdefault(key, []).append(abs(b[0][0] + b[0][1]) / 2 < 0.01)
+                # 기둥 축이 선로 쪽으로 내민 위치(판 끝 = 기둥 뒷면)보다 가깝다 → 가운데 (고속 곡선표는 13mm 어긋남)
+                centre, out = (b[0][0] + b[0][1]) / 2, (b[0][1] - b[0][0]) / 2 - radius
+                centred.setdefault(key, []).append(abs(centre) < abs(abs(centre) - out))
     if not thick:
         return None
     return {'설정': {'기둥방식': '앞면', '두께': _common(thick), '기둥_판_간격': max(0.0, _common(gaps))},
