@@ -7,12 +7,18 @@ import json
 import os
 from dataclasses import dataclass, field, fields
 
+from common.stationmanager import REVERSE_CURVE_TYPES, REVERSE_VIP_TYPES
 from controller.state import AppState
 from model.sign import KINDS, Sign
 
 FORMAT = 'bvepostcreator-project'
 VERSION = 1
 EXTENSION = '.bvepost'
+
+# 종류별 주요점 (표지판 표시 기준)
+POINTS = {'거리표': ('km표', 'm표'), '곡선표': ('SP', 'PC', 'CP', 'PS', 'BC', 'EC'), '기울기표': ('BVC', 'VIP', 'EVC')}
+STRUCTURES = ('토공', '교량', '터널')
+DEFAULT_OFFSET = {'토공': (3.3, 0.0), '교량': (3.0, 0.0), '터널': (4.546, 0.0)}
 
 # 샘플 노선(myopenbveroutes)의 .freeobj 번호 관례: 곡선표 2025~, 기울기표 3025~, 거리표 4025~
 DEFAULT_START_INDEX = {'곡선표': 2025, '기울기표': 3025, '거리표': 4025}
@@ -65,25 +71,47 @@ class Project:
     def replace_range(self, kind: str, start: float, end: float, new_signs: list[Sign], keep_user: bool = True):
         """[start, end) 의 해당 종류 표지판을 새로 생성한 목록으로 바꾼다.
 
-        keep_user=True: 수정·수동 표지판은 남기고, 같은 자리(측점·주요점)의 새 자동 표지판은 버린다 (수정본 우선).
+        keep_user=True: 수정·수동 표지판은 남기고, 그 표지판이 처음 만들어진 자리(Sign.key = 측점:주요점)의
+            새 자동 표지판은 버린다 (수정본 우선 — 편집으로 측점·주요점이 바뀌어도 원래 자리를 대신한다).
         keep_user=False: 범위 안은 모두 새 목록으로 바꾼다.
         """
         def in_range(s):
             return s.kind == kind and start <= s.station < end
 
         kept = [s for s in self.signs if in_range(s) and keep_user and s.source != 'auto']
-        taken = {(s.station, s.point) for s in kept}
-        added = [s for s in new_signs if (s.station, s.point) not in taken and start <= s.station < end]
+        taken = {s.key for s in kept}
+        added = [s for s in new_signs if s.key not in taken and start <= s.station < end]
         self.signs = [s for s in self.signs if not in_range(s)] + kept + added
 
+    def design_point_of(self, kind: str, point: str) -> str:
+        """표지판 주요점 → 템플릿을 고르는 설계 주요점 (역방향이면 시·종점이 뒤바뀐다)"""
+        if not self.settings.is_reverse:
+            return point
+        table = REVERSE_CURVE_TYPES if kind == '곡선표' else REVERSE_VIP_TYPES if kind == '기울기표' else {}
+        return table.get(point, point)
+
     def update_sign(self, sign_id: str, **changes) -> Sign:
-        """표지판 속성 변경. 자동 표지판을 바꾸면 '수정'(edited)으로 표시한다."""
+        """표지판 속성 변경. 자동 표지판을 바꾸면 '수정'(edited)으로 표시한다.
+
+        - point 만 바꾸면 design_point 도 맞춘다 (템플릿).
+        - station 만 바꾸면 label_station 도 같은 거리만큼 옮긴다 (역방향은 반대 방향).
+        """
         sign = self.find(sign_id)
         if sign is None:
             raise KeyError(sign_id)
-        for key, value in changes.items():
-            if key in ('id', 'source') or not hasattr(sign, key):
+        for key in changes:
+            if key in ('id', 'source', 'kind') or not hasattr(sign, key):
                 raise AttributeError(f'바꿀 수 없는 속성: {key}')
+        if 'point' in changes:
+            if changes['point'] not in POINTS[sign.kind]:
+                raise ValueError(f"{sign.kind} 주요점이 아닙니다: {changes['point']}")
+            changes.setdefault('design_point', self.design_point_of(sign.kind, changes['point']))
+        if 'structure' in changes and changes['structure'] not in STRUCTURES:
+            raise ValueError(f"구조물이 아닙니다: {changes['structure']}")
+        if 'station' in changes and 'label_station' not in changes:
+            delta = changes['station'] - sign.station
+            changes['label_station'] = sign.label_station + (-delta if self.settings.is_reverse else delta)
+        for key, value in changes.items():
             setattr(sign, key, value)
         if changes and sign.source == 'auto':
             sign.source = 'edited'

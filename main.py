@@ -1,4 +1,7 @@
-from gui.gui import BVEObjectApp
+"""진입점 — Qt 화면 (예전 Tk 화면은 main_tk.py)"""
+import sys
+
+from qtui.app import main
+
 if __name__ == '__main__':
-    app = BVEObjectApp()
-    app.mainloop()
+    sys.exit(main())

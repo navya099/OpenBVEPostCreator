@@ -165,3 +165,79 @@ def test_reverse_section_uses_line_end(tmp_path):
     assert part and all(whole[s.station] == s.label_station for s in part)
     # 노선 끝(91650) 의 운영측점이 reverse_start
     assert all(s.label_station == pytest.approx(1000.0 + 91650 - s.station) for s in part)
+
+
+def test_update_point_and_station_rules():
+    p = Project(signs=[Sign('곡선표', station=1000, label_station=1500, point='SP')])
+    sid = p.signs[0].id
+    p.update_sign(sid, station=1010)
+    assert p.signs[0].label_station == 1510
+    p.update_sign(sid, point='PC')
+    assert (p.signs[0].point, p.signs[0].design_point) == ('PC', 'PC')
+    with pytest.raises(ValueError):
+        p.update_sign(sid, point='BVC')
+    with pytest.raises(ValueError):
+        p.update_sign(sid, structure='하천')
+
+    p.settings.is_reverse = True          # 역방향: 운영 PS 자리는 설계 SP 템플릿, 측점 글자는 반대로
+    p.update_sign(sid, point='PS', station=1000)
+    s = p.signs[0]
+    assert (s.point, s.design_point, s.label_station) == ('PS', 'SP', 1520)
+
+
+# ── 임의 위치 표지판 (수동) ──────────────────────────────────────
+def test_manual_sign_fills_from_alignment(tmp_path):
+    p = _project(tmp_path)
+    svc = _service(p, tmp_path)
+    factory = svc.sign_factory()
+    auto = {k: svc.plan(k)[2] for k in ('곡선표', '기울기표')}
+
+    # 자동 표지판 자리에 같은 종류를 만들면 번호·주요점·표지 측점·구조물·제원이 같다
+    for kind, signs in auto.items():
+        ref = next((s for s in signs if s.structure != '토공'), signs[0])     # 교량·터널 판정도 같이 본다
+        m = factory.make(kind, ref.station, point=ref.point)
+        assert (m.no, m.point, m.design_point, m.label_station, m.structure, m.source) == \
+            (ref.no, ref.point, ref.design_point, ref.label_station, ref.structure, 'manual')
+        keys = ('speed',) if kind == '곡선표' else ('prev_slope', 'next_slope', 'distance')
+        assert all(m.params[k] == ref.params[k] for k in keys)
+
+    # 주요점·번호를 비우면 가장 가까운 IP 의 가장 가까운 주요점
+    sp = next(s for s in auto['곡선표'] if s.point == 'SP')
+    m = factory.make('곡선표', sp.station + 3)
+    assert (m.no, m.point) == (sp.no, 'SP') and m.station == sp.station + 3
+    # 번호를 정하면 그 IP
+    last = auto['곡선표'][-1]
+    assert factory.make('곡선표', sp.station, no=last.no).no == last.no
+    with pytest.raises(ValueError):
+        factory.make('곡선표', sp.station, no=99999)
+    with pytest.raises(ValueError):
+        factory.make('곡선표', sp.station, point='km표')
+
+    # 거리표: 표지 측점이 1000 배수면 km표
+    assert factory.make('거리표', 61000).point == 'km표'
+    assert factory.make('거리표', 61234.5).point == 'm표'
+    assert factory.make('거리표', 61234.5, structure='교량', x=5.0).structure == '교량'
+
+
+def test_manual_sign_reverse_and_export(tmp_path, fallback_font):
+    p = _project(tmp_path)
+    p.settings.is_reverse = True
+    p.settings.reverse_start = 1000.0
+    svc = _service(p, tmp_path)
+    ref = next(s for s in svc.plan('곡선표')[2] if s.point == 'PS')     # 운영 PS = 설계 SP
+    m = svc.sign_factory().make('곡선표', ref.station, point='PS')
+    assert (m.design_point, m.label_station, m.no) == ('SP', ref.label_station, ref.no)
+
+    # 수동 표지판만으로도 내보낼 수 있고, 저장해도 그대로 남는다
+    p.settings.is_reverse = False
+    f = _service(p, tmp_path).sign_factory()
+    p.add_sign(f.make('곡선표', 61234.5))
+    p.add_sign(f.make('기울기표', 61234.5))
+    p.add_sign(f.make('거리표', 61234.5))
+    assert _service(p, tmp_path).export() == ['거리표', '곡선표', '기울기표']
+    target = Path(p.settings.target_directory)
+    assert '61234.5' in (target / 'curve_post.txt').read_text(encoding='utf-8')
+    p.save(str(tmp_path / 'm.bvepost'))
+    loaded = Project.load(str(tmp_path / 'm.bvepost'))
+    assert [s.source for s in loaded.signs] == ['manual'] * 3
+    assert loaded.signs[0].params['ip'].IPNO == p.signs[0].no

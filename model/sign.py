@@ -26,6 +26,8 @@ class Sign:
         x, y: 선로 기준 설치 위치. None 이면 구조물별 기본 오프셋을 쓴다
         params: 종류별 값 (곡선표: ip, speed / 기울기표: vip, prev_slope, next_slope, distance)
         source: auto | edited | manual
+        key: 처음 만들어진 자리 '측점:주요점' — 편집해도 바뀌지 않는다. 다시 생성할 때 수정본이 어느 자동 표지판을
+            대신하는지 찾는 데 쓴다.
     """
     kind: str
     station: float
@@ -38,6 +40,7 @@ class Sign:
     y: float | None = None
     params: dict = field(default_factory=dict)
     source: str = 'auto'
+    key: str = ''
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
 
     def __post_init__(self):
@@ -47,6 +50,8 @@ class Sign:
             raise ValueError(f'알 수 없는 출처: {self.source}')
         if not self.design_point:
             self.design_point = self.point
+        if not self.key:
+            self.key = f'{float(self.station):g}:{self.point}'
 
     @property
     def template(self) -> str:
