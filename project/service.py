@@ -30,6 +30,11 @@ class ProjectService:
         state = self.project.state_for(kind, start, end, reverse_end)
         return GeneratorFactory.GENERATORS[kind](state, self.log, self.paths[kind])
 
+    def sign_factory(self):
+        """임의 위치 표지판(수동)을 만드는 팩토리 — 노선 데이터를 한 번 읽어 둔다"""
+        from project.manual import SignFactory
+        return SignFactory(self.project, self._generator)
+
     def full_range(self) -> tuple[float, float]:
         """선형 파일 전체 범위 [첫 측점, 마지막 측점 + 한 블록)"""
         path = self.project.inputs.alignment_path

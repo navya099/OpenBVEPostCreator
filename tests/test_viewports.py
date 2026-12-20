@@ -34,6 +34,15 @@ def test_frame_interpolates_and_extends():
     assert f.to_world(2.0, 1.0, 0.0) == pytest.approx((37.5, -2.0, f.z + 1.0))
 
 
+def test_nearest_station():
+    g = _straight(math.pi / 2)          # 북쪽(+Y)으로 직선
+    f = g.frame(37.5)
+    x, y, _ = f.to_world(3.0, 0.0)
+    station, dist = g.nearest_station(x, y)
+    assert station == pytest.approx(37.5) and dist == pytest.approx(3.0)
+    assert g.nearest_station(f.x, f.y - 1000)[0] == g.start        # 범위 밖은 끝 측점
+
+
 def test_bearing_unwrap():
     rows = [AlignmentRow(0, 0, 0, 0, math.pi - 0.01, 0, 0, 0, 0), AlignmentRow(25, -25, 0, 0, -math.pi + 0.01, 0, 0, 0, 0)]
     f = TrackGeometry(rows).frame(12.5)
@@ -158,3 +167,17 @@ def test_3d_tab_builds_meshes(panel):
         pytest.skip(v.error)
     names = [type(i).__name__ for i in v._items]
     assert names.count('GLLinePlotItem') == 2 and 'GLMeshItem' in names   # 레일 둘 + 표지판 메시
+
+
+def test_right_click_opens_add_menu(panel, qt, monkeypatch):
+    from PySide6.QtCore import QPoint, Qt
+    shown = []
+    view = panel.profile
+    monkeypatch.setattr(view, 'show_menu', lambda menu, pos: shown.append([x.text() for x in menu.actions()]))
+    panel.setCurrentIndex(1)
+    panel.resize(800, 500)
+    panel.show()
+    qt.waitExposed(panel)
+    center = view.mapFromScene(view.getViewBox().sceneBoundingRect().center())
+    qt.mouseClick(view.viewport(), Qt.RightButton, pos=QPoint(center.x(), center.y()))
+    assert shown and shown[0][0].startswith('여기에 표지판 추가') and shown[0][-1] == '전체 보기'

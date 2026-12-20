@@ -95,6 +95,12 @@ class SignTable(QWidget):
     def _update_count(self, *args):
         self.count_label.setText(f'{self.proxy.rowCount()} / {self.model.rowCount()}개')
 
+    def set_context_actions(self, actions):
+        """오른쪽 클릭 메뉴 (추가·삭제 등)"""
+        self.view.setContextMenuPolicy(Qt.ActionsContextMenu)
+        for action in actions:
+            self.view.addAction(action)
+
     def set_editable(self, editable: bool):
         self.view.setEditTriggers(
             (QAbstractItemView.DoubleClicked | QAbstractItemView.EditKeyPressed | QAbstractItemView.AnyKeyPressed)

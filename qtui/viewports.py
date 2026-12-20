@@ -11,7 +11,7 @@ import os
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QLabel, QTabWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QLabel, QMenu, QTabWidget, QVBoxLayout, QWidget
 
 from infrastructure.csvmesh import template_mesh
 from project.geometry import TrackGeometry, structure_spans
@@ -80,6 +80,7 @@ def _spots(project, geometry, signs, xy):
 
 class _PlotView(pg.PlotWidget):
     sign_clicked = Signal(str)
+    add_requested = Signal(float)          # 오른쪽 클릭 → '여기에 표지판 추가' (측점)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -95,6 +96,33 @@ class _PlotView(pg.PlotWidget):
         self.data = None
         self.selected: list[str] = []
         self._static = []
+        # pyqtgraph 기본 메뉴 대신: 여기에 표지판 추가 / 전체 보기
+        self.getViewBox().setMenuEnabled(False)
+        self.scene().sigMouseClicked.connect(self._scene_clicked)
+
+    def station_at(self, x: float, y: float) -> float | None:
+        """보기 좌표 → 측점 (하위 클래스). 선로가 없으면 None"""
+        return None
+
+    def _scene_clicked(self, ev):
+        if ev.button() != Qt.RightButton or ev.isAccepted():
+            return
+        ev.accept()
+        p = self.getViewBox().mapSceneToView(ev.scenePos())
+        self.show_menu(self.context_menu(p.x(), p.y()), ev.screenPos().toPoint())
+
+    def show_menu(self, menu: QMenu, pos):
+        menu.exec(pos)
+
+    def context_menu(self, x: float, y: float) -> QMenu:
+        menu = QMenu(self)
+        station = self.station_at(x, y)
+        if station is not None:
+            action = menu.addAction(f'여기에 표지판 추가 (측점 {station:,.1f})')
+            action.triggered.connect(lambda checked=False, s=station: self.add_requested.emit(s))
+            menu.addSeparator()
+        menu.addAction('전체 보기', self.autoRange)
+        return menu
 
     def _tip(self, x, y, data):
         sign = self.project.find(data) if self.project else None
@@ -161,6 +189,10 @@ class PlanView(_PlotView):
             label.setPos(f.x, f.y)
         self.update_signs()
         self.autoRange()
+
+    def station_at(self, x, y):
+        g = self.data.geometry if self.data else None
+        return round(g.nearest_station(x, y)[0], 1) if g else None
 
     def update_signs(self):
         g = self.data.geometry if self.data else None
@@ -239,6 +271,9 @@ class ProfileView(_PlotView):
                 spots.append(spot)
         self.signs_item.setData(spots)
         self._update_selected()
+
+    def station_at(self, x, y):
+        return round(x, 1) if self.data and self.data.geometry else None
 
     def _update_selected(self):
         g = self.data.geometry if self.data else None
@@ -461,6 +496,7 @@ def _face_color(kind, part):
 class ViewportPanel(QTabWidget):
     """평면·종단·횡단·3D 탭"""
     sign_clicked = Signal(str)
+    add_requested = Signal(float)          # 평면·종단 오른쪽 클릭 메뉴 → 그 측점에 표지판 추가
 
     def __init__(self, project: Project, parent=None):
         super().__init__(parent)
@@ -473,6 +509,8 @@ class ViewportPanel(QTabWidget):
         for view, name in ((self.plan, '평면'), (self.profile, '종단'), (self.section, '횡단'), (self.view3d, '3D')):
             self.addTab(view, name)
             view.sign_clicked.connect(self.sign_clicked)
+        for view in (self.plan, self.profile):
+            view.add_requested.connect(self.add_requested)
         self.currentChanged.connect(self._tab_changed)
         self.selected: list[str] = []
         self.reload()

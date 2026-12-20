@@ -191,3 +191,71 @@ def test_generate_dialog_range(qtbot):
     d.kind_checks['거리표'].setChecked(False)
     assert d.station_range() == (200, 300) and d.kinds() == ['곡선표', '기울기표']
     assert not GenerateDialog(None).whole.isEnabled()
+
+
+# ── 임의 위치 표지판 추가 ─────────────────────────────────────────
+def test_add_sign_dialog_preview(window, qtbot):
+    from qtui.dialogs import AUTO, AddSignDialog
+    d = AddSignDialog(window.service().sign_factory(), 61234.5, '곡선표')
+    qtbot.addWidget(d)
+    assert d.sign and d.sign.kind == '곡선표' and d.sign.no > 0
+    assert d.preview.text().startswith(f'곡선표 IP{d.sign.no}') and 'km/h' in d.preview.text()
+    d.kind.setCurrentText('거리표')
+    assert d.no.isHidden() and d.sign.point == 'm표'
+    d.station.setValue(61000)
+    assert d.sign.point == 'km표'
+    d.structure.setCurrentText('교량')
+    d.x.setText('4.5')
+    assert (d.sign.structure, d.sign.x, d.sign.y) == ('교량', 4.5, None)
+    d.x.setText('abc')                         # 숫자가 아니면 확인 버튼을 막는다
+    assert d.sign is None and d.preview.text().startswith('⚠')
+    d.x.setText('')
+    d.kind.setCurrentText('기울기표')
+    assert d.point.currentText() == AUTO and d.sign.point in ('BVC', 'VIP', 'EVC') and '‰' in d.preview.text()
+
+
+def test_add_sign_from_menu_and_viewport(window, qtbot, monkeypatch, fallback_font):
+    w = window
+    opened = []
+
+    class FakeDialog:
+        def __init__(self, station, kind):
+            opened.append((station, kind))
+            self.sign = w.service().sign_factory().make(kind, station)
+
+        def exec(self):
+            return True
+    monkeypatch.setattr(w, 'add_sign_dialog', FakeDialog)
+
+    # 메뉴: 선택한 표지판이 없으면 선형 시작 측점, 종류는 첫 번째
+    w.add_action.trigger()
+    assert opened[-1] == (w.service().full_range()[0], '거리표')
+    first = w.project.signs[-1]
+    assert first.source == 'manual' and w.table.selected_ids() == [first.id]
+    assert w.windowTitle().startswith('*') and w.model.data(w.model.index(0, Column.SOURCE)) == '수동'
+
+    # 평면 오른쪽 클릭 메뉴: 선로 가까운 점 → 그 측점
+    plan = w.viewports.plan
+    x, y, _ = plan.data.geometry.frame(61234.5).to_world(4.0, 0.0)      # 선로 오른쪽 4m
+    menu = plan.context_menu(x, y)
+    add = menu.actions()[0]
+    assert add.text().startswith('여기에 표지판 추가 (측점 61,234.5')
+    w.table.kind_checks['거리표'].setChecked(False)
+    w.table.kind_checks['기울기표'].setChecked(False)      # 곡선표만 보이면 곡선표로
+    w.table.view.clearSelection()
+    add.trigger()
+    assert opened[-1] == (61234.5, '곡선표')
+    manual = w.project.signs[-1]
+    assert manual.kind == '곡선표' and manual.params['ip'].IPNO == manual.no
+    assert len(plan.signs_item.data) == 2           # 바로 그린다
+
+    # 종단 메뉴: 가로축이 측점
+    menu = w.viewports.profile.context_menu(62000.04, 0.0)
+    assert '62,000.0' in menu.actions()[0].text()
+    assert [a.text() for a in w.viewports.section.context_menu(0, 0).actions()] == ['전체 보기']
+
+    # 다시 생성해도 수동 표지판은 남는다 (보존)
+    monkeypatch.setattr(main_window, 'ask_user_signs', lambda *a: 'keep')
+    w.generate(['곡선표'], 59050.0, 72000.0)
+    _wait(qtbot, w)
+    assert w.project.find(manual.id) is not None

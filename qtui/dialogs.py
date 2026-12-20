@@ -1,4 +1,4 @@
-"""설정·생성 대화상자"""
+"""설정·생성·표지판 추가 대화상자"""
 import copy
 
 from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QButtonGroup, QCheckBox, QComboBox, QDialog, QDia
 
 from config import ALIGNMENT_TYPES
 from model.sign import KINDS
-from project.project import DEFAULT_OFFSET, STRUCTURES, ProjectSettings
+from project.project import DEFAULT_OFFSET, POINTS, STRUCTURES, ProjectSettings
 
 STATION_MAX = 10_000_000.0
 
@@ -266,3 +266,103 @@ def ask_user_signs(parent: QWidget, kind: str, count: int) -> str:
     box.exec()
     clicked = box.clickedButton()
     return KEEP if clicked is keep else OVERWRITE if clicked is overwrite else CANCEL
+
+
+AUTO = '자동'
+
+
+class AddSignDialog(QDialog):
+    """임의 위치 표지판 추가: 종류·측점을 고르면 나머지(IP/VIP, 주요점, 구조물, 표지 측점)는 노선에서 채운다.
+    채운 값은 아래 미리보기로 보여 주고, 주요점·번호·구조물·x·y 는 직접 정할 수도 있다."""
+
+    def __init__(self, factory, station: float = 0.0, kind: str = KINDS[0], parent=None):
+        super().__init__(parent)
+        self.setWindowTitle('표지판 추가')
+        self.factory = factory
+        self.sign = None
+        form = QFormLayout()
+        self.kind = QComboBox()
+        self.kind.addItems(KINDS)
+        self.kind.setCurrentText(kind)
+        form.addRow('종류', self.kind)
+        self.station = station_box(station)
+        form.addRow('측점 (설계)', self.station)
+        self.point = QComboBox()
+        form.addRow('주요점', self.point)
+        self.no = QSpinBox()
+        self.no.setRange(0, 99999)
+        self.no.setSpecialValueText(AUTO)
+        self.no_label = QLabel('IP 번호')
+        form.addRow(self.no_label, self.no)
+        self.structure = QComboBox()
+        self.structure.addItems((AUTO,) + STRUCTURES)
+        form.addRow('구조물', self.structure)
+        self.x = QLineEdit()
+        self.y = QLineEdit()
+        for box in (self.x, self.y):
+            box.setPlaceholderText('비우면 구조물 기본값')
+        form.addRow('x', self.x)
+        form.addRow('y', self.y)
+        self.preview = QLabel()
+        self.preview.setWordWrap(True)
+        self.preview.setMinimumWidth(320)
+        self.buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self.buttons.accepted.connect(self.accept)
+        self.buttons.rejected.connect(self.reject)
+        layout = QVBoxLayout(self)
+        layout.addLayout(form)
+        layout.addWidget(self.preview)
+        layout.addWidget(self.buttons)
+
+        self._kind_changed()
+        self.kind.currentTextChanged.connect(self._kind_changed)
+        for signal in (self.station.valueChanged, self.point.currentTextChanged, self.no.valueChanged,
+                       self.structure.currentTextChanged, self.x.textChanged, self.y.textChanged):
+            signal.connect(self._update)
+
+    def _kind_changed(self):
+        kind = self.kind.currentText()
+        self.point.blockSignals(True)
+        self.point.clear()
+        self.point.addItems((AUTO,) + POINTS[kind])
+        self.point.blockSignals(False)
+        self.no.setVisible(kind != '거리표')
+        self.no_label.setVisible(kind != '거리표')
+        self.no_label.setText('IP 번호' if kind == '곡선표' else 'VIP 번호')
+        self._update()
+
+    @staticmethod
+    def _number(box: QLineEdit):
+        text = box.text().strip()
+        return float(text) if text else None
+
+    def _update(self):
+        self.sign = None
+        try:
+            point, structure = self.point.currentText(), self.structure.currentText()
+            sign = self.factory.make(self.kind.currentText(), self.station.value(),
+                                     point=None if point == AUTO else point, no=self.no.value() or None,
+                                     structure=None if structure == AUTO else structure,
+                                     x=self._number(self.x), y=self._number(self.y))
+        except Exception as e:
+            self.preview.setText(f'⚠ {e}')
+            self.preview.setStyleSheet('color: #c62828')
+        else:
+            self.sign = sign
+            self.preview.setText(describe_sign(sign))
+            self.preview.setStyleSheet('')
+        self.buttons.button(QDialogButtonBox.Ok).setEnabled(self.sign is not None)
+
+
+def describe_sign(sign) -> str:
+    """미리보기 한 줄: 종류 번호 주요점 · 표지 측점 · 구조물 (곡선·기울기 제원)"""
+    head = sign.kind if sign.kind == '거리표' else f'{sign.kind} {"IP" if sign.kind == "곡선표" else "VIP"}{sign.no}'
+    text = f'{head} {sign.point} · 표지 측점 {sign.label_station:g} · {sign.structure}'
+    p = sign.params
+    if 'ip' in p:
+        text += f' · R={p["ip"].radius:g} · {p["speed"]}km/h'
+    if 'vip' in p:
+        text += f' · {p["prev_slope"] * 1000:g}‰ → {p["next_slope"] * 1000:g}‰'
+    if sign.design_point != sign.point:
+        text += f' (템플릿 {sign.design_point})'
+    return text

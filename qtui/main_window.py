@@ -9,7 +9,7 @@ from PySide6.QtWidgets import (QApplication, QDockWidget, QFileDialog, QLabel, Q
 from model.sign import KINDS
 from project.project import DEFAULT_OFFSET, EXTENSION, Project
 from project.service import ProjectService
-from qtui.dialogs import CANCEL, KEEP, GenerateDialog, SettingsDialog, ask_user_signs
+from qtui.dialogs import CANCEL, KEEP, AddSignDialog, GenerateDialog, SettingsDialog, ask_user_signs
 from qtui.input_panel import InputPanel
 from qtui.sign_model import SignTableModel
 from qtui.sign_table import SignTable
@@ -50,6 +50,7 @@ class MainWindow(QMainWindow):
         # 테이블 ↔ 뷰포트 선택 연동, 표지판이 바뀌면 다시 그림
         self.table.selection_changed.connect(self.viewports.set_selection)
         self.viewports.sign_clicked.connect(lambda sid: self.table.select_ids([sid]))
+        self.viewports.add_requested.connect(self.on_add_sign)
         self.model.edited.connect(self.viewports.update_signs)
         self.model.modelReset.connect(self.viewports.update_signs)
 
@@ -111,11 +112,15 @@ class MainWindow(QMainWindow):
                                             '전체 또는 구간의 표지판을 계산해 테이블에 넣는다')
 
         sign_menu = bar.addMenu('표지판(&S)')
+        self.add_action = self._action(sign_menu, '표지판 추가…', lambda: self.on_add_sign(), 'Ins',
+                                       '임의 측점에 표지판을 추가한다 (평면·종단에서 오른쪽 클릭으로도)')
+        sign_menu.addSeparator()
         self.delete_action = self._action(sign_menu, '선택 삭제', self.on_delete_selected, QKeySequence.Delete)
         self.delete_action.setShortcutContext(Qt.WidgetWithChildrenShortcut)
         self.table.addAction(self.delete_action)
-        self._action(sign_menu, '선택 x·y 기본값으로', self.on_reset_offset, None,
-                     '표지판별 x·y 를 지우고 구조물별 기본 오프셋을 쓴다')
+        self.reset_action = self._action(sign_menu, '선택 x·y 기본값으로', self.on_reset_offset, None,
+                                         '표지판별 x·y 를 지우고 구조물별 기본 오프셋을 쓴다')
+        self.table.set_context_actions([self.add_action, self.delete_action, self.reset_action])
 
         export_menu = bar.addMenu('내보내기(&E)')
         self.export_action = self._action(export_menu, 'BVE 파일 내보내기', self.on_export, 'Ctrl+E',
@@ -167,7 +172,7 @@ class MainWindow(QMainWindow):
         if not busy:
             self._end_job()
         self.busy = busy
-        for action in (self.generate_action, self.export_action, self.delete_action):
+        for action in (self.generate_action, self.export_action, self.delete_action, self.add_action):
             action.setEnabled(not busy)
         self.table.set_editable(not busy)
         self.inputs.setEnabled(not busy)
@@ -320,6 +325,41 @@ class MainWindow(QMainWindow):
         self.model.refresh()
         self.mark_dirty()
         self.log(f'표지판 {len(ids)}개 삭제')
+
+    def add_sign_dialog(self, station, kind):
+        """표지판 추가 대화상자 (테스트에서 바꿔 끼운다)"""
+        return AddSignDialog(self.service().sign_factory(), station, kind, self)
+
+    def on_add_sign(self, station: float | None = None):
+        """임의 위치 표지판 추가. 측점이 없으면 선택한 표지판 자리(없으면 선형 시작)에서 시작한다."""
+        if self.busy:
+            return
+        selected = [s for sid in self.table.selected_ids() if (s := self.project.find(sid))]
+        kind = selected[0].kind if selected else self._shown_kind()
+        if station is None:
+            if selected:
+                station = selected[0].station
+            else:
+                try:
+                    station = self.service().full_range()[0]
+                except ValueError:
+                    station = 0.0
+        dialog = self.add_sign_dialog(station, kind)
+        if not dialog.exec() or dialog.sign is None:
+            return
+        self.add_sign(dialog.sign)
+
+    def add_sign(self, sign):
+        self.project.add_sign(sign)
+        self.model.refresh()
+        self.table.select_ids([sign.id])
+        self.mark_dirty()
+        self.log(f'표지판 추가: {sign.kind} {sign.point} 측점 {sign.station:g}')
+
+    def _shown_kind(self):
+        """테이블 필터에 하나만 켜져 있으면 그 종류"""
+        shown = [k for k, c in self.table.kind_checks.items() if c.isChecked()]
+        return shown[0] if len(shown) == 1 else KINDS[0]
 
     def on_reset_offset(self):
         ids = self.table.selected_ids()

@@ -118,6 +118,19 @@ class TrackGeometry:
         return Frame(lerp(a.x, b.x), lerp(a.y, b.y), lerp(a.z, b.z), lerp(ba, bb),
                      lerp(a.z - a.height, b.z - b.height))
 
+    def nearest_station(self, x: float, y: float) -> tuple[float, float]:
+        """평면 점에서 가장 가까운 선로 위 측점과 그 거리 (블록 사이 직선에 수직으로 내려 찾는다)"""
+        best = (math.inf, self.start)
+        for a, b in zip(self.rows, self.rows[1:]):
+            dx, dy = b.x - a.x, b.y - a.y
+            length2 = dx * dx + dy * dy
+            t = 0.0 if length2 == 0 else min(max(((x - a.x) * dx + (y - a.y) * dy) / length2, 0.0), 1.0)
+            px, py = a.x + dx * t, a.y + dy * t
+            d = math.hypot(x - px, y - py)
+            if d < best[0]:
+                best = (d, a.station + (b.station - a.station) * t)
+        return best[1], best[0]
+
     def polyline(self, start: float | None = None, end: float | None = None, track_offset: float = 0.0):
         """선로 중심선 (X 목록, Y 목록, Z 목록, 측점 목록). track_offset: 오른쪽으로 평행 이동"""
         xs, ys, zs, sts = [], [], [], []
