@@ -1,6 +1,6 @@
 import os
 
-from infrastructure import assembly
+from infrastructure import assembly, mounting
 
 class CSVManager:
     """CSV처리용 모듈"""
@@ -27,11 +27,15 @@ class CSVManager:
         """
         output_file = os.path.join(work_directory, f'{output_filename}.csv')
 
-        lines = CSVManager.template_lines(source_directory, open_filename)
-        for add_file in append_files:
+        lines = CSVManager._raw_template_lines(source_directory, open_filename)
+        lift = mounting.tunnel_lift(lines, open_filename)
+        for add_file in append_files:      # 덧붙이는 CSV 도 템플릿 원점 기준이라 같이 올린다
             if lines and not lines[-1].endswith('\n'):
                 lines[-1] += '\n'
             lines += CSVManager._read_lines(add_file)
+        if lines and not lines[-1].endswith('\n'):
+            lines[-1] += '\n'
+        lines += mounting.lift_lines(lift, open_filename)
 
         new_lines = []
         for line in lines:
@@ -46,7 +50,15 @@ class CSVManager:
 
     @staticmethod
     def template_lines(source_directory: str, template_name: str) -> list[str]:
-        """템플릿 CSV 내용. 통짜 CSV가 없으면 부품 조립 정보(assembly.json)로 만든다."""
+        """템플릿 CSV 내용 (터널 템플릿은 참고도 설치 높이로 올린 것 — infrastructure/mounting.py)"""
+        lines = CSVManager._raw_template_lines(source_directory, template_name)
+        if lines and not lines[-1].endswith('\n'):
+            lines[-1] += '\n'
+        return lines + mounting.lift_lines(mounting.tunnel_lift(lines, template_name), template_name)
+
+    @staticmethod
+    def _raw_template_lines(source_directory: str, template_name: str) -> list[str]:
+        """템플릿 원본. 통짜 CSV가 없으면 부품 조립 정보(assembly.json)로 만든다."""
         path = os.path.join(source_directory, f'{template_name}.csv')
         if os.path.exists(path):
             return CSVManager._read_lines(path)

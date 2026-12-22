@@ -71,6 +71,11 @@ class SettingsDialog(QDialog):
             grid.addWidget(x, row, 1)
             grid.addWidget(y, row, 2)
             self.offset_boxes[name] = (x, y)
+        note = QLabel('y 는 템플릿 원점에서 더 올리는 값. 터널 템플릿은 참고도 설치 높이(레일면 → 판 아래 끝: '
+                      '거리표·기울기표 2.0m, 곡선표·종곡선표 1.5m)가 이미 들어 있어 0 이면 표준 높이다.')
+        note.setWordWrap(True)
+        note.setStyleSheet('color: #666')
+        grid.addWidget(note, len(STRUCTURES) + 1, 0, 1, 3)
         layout.addWidget(offset_group)
 
         # 선로
