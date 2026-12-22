@@ -2,13 +2,14 @@
 import os
 
 from PySide6.QtCore import Signal
-from PySide6.QtWidgets import (QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QHBoxLayout, QLabel,
+from PySide6.QtWidgets import (QDoubleSpinBox, QFileDialog, QFormLayout, QGroupBox, QLabel, QMenu,
                                QPushButton, QVBoxLayout, QWidget)
 
 from common.alignment import curve_rows, is_alignment, read_alignment
 from common.file_io import try_read_file
 from infrastructure.structuresystem import StructureProcessor
-from project.project import Project
+from project.project import STRUCTURES, Project
+from project.structures import StructureSections
 
 
 def alignment_summary(path: str) -> str:
@@ -45,6 +46,28 @@ def structure_summary(path: str, offset: float) -> str:
         return text
     except Exception as e:
         return f'⚠ 읽을 수 없습니다: {e}'
+
+
+def section_summary(inputs, target_directory: str = '') -> str:
+    """구조물 단면 요약: 노선 파일의 구조물 구간 수·Object 폴더, 종류별 지정 CSV"""
+    lines = []
+    if inputs.route_path:
+        if not os.path.exists(inputs.route_path):
+            lines.append(f'⚠ 파일이 없습니다: {inputs.route_path}')
+        else:
+            try:
+                sections = StructureSections(inputs.route_path, target_directory=target_directory)
+                spans = sum(1 for _, _, value in sections.route.events if value is not None)
+                lines.append(f'벽·노반 구간 {spans}개')
+                lines.append(f'Object: {sections.object_root}' if sections.object_root
+                             else '⚠ Object 폴더를 찾지 못했습니다 (노선 파일 위쪽 폴더에 있어야 합니다)')
+            except Exception as e:
+                lines.append(f'⚠ 읽을 수 없습니다: {e}')
+    for name in STRUCTURES:
+        path = inputs.section_paths.get(name)
+        if path:
+            lines.append(f'{"" if os.path.exists(path) else "⚠ 파일 없음 — "}{name}: {os.path.basename(path)}')
+    return '\n'.join(lines) or 'route.csv 를 고르면 횡단·3D 에 실제 구조물이 보입니다.'
 
 
 class InputPanel(QWidget):
@@ -89,6 +112,27 @@ class InputPanel(QWidget):
         sform.addLayout(offset_row)
         sform.addWidget(sbtn)
         layout.addWidget(struct)
+
+        section = QGroupBox('구조물 단면 (보기용)')
+        cform = QVBoxLayout(section)
+        self.route_path = QLabel()
+        self.route_path.setWordWrap(True)
+        self.section_info = QLabel()
+        self.section_info.setWordWrap(True)
+        rbtn = QPushButton('노선 파일 선택…')
+        rbtn.setToolTip('BVE route.csv — $Include 를 따라가 측점마다 놓인 벽(.wall)·노반(.dike) 오브젝트를 찾는다')
+        rbtn.clicked.connect(self.choose_route)
+        self.section_button = QPushButton('종류별 단면 지정')
+        self.section_button.setToolTip('노선 파일이 없거나 오브젝트를 못 찾을 때 쓸 구조물 오브젝트 CSV')
+        menu = QMenu(self.section_button)
+        for name in STRUCTURES:
+            menu.addAction(f'{name} CSV 선택…', lambda checked=False, n=name: self.choose_section(n))
+        menu.addSeparator()
+        menu.addAction('단면 지정 모두 지우기', self.clear_sections)
+        self.section_button.setMenu(menu)
+        for w in (self.route_path, self.section_info, rbtn, self.section_button):
+            cform.addWidget(w)
+        layout.addWidget(section)
         layout.addStretch()
         self.refresh()
 
@@ -107,6 +151,9 @@ class InputPanel(QWidget):
         self.station_offset.setValue(inp.structure_station_offset)
         self.station_offset.blockSignals(False)
         self.structure_info.setText(structure_summary(inp.structure_excel_path, inp.structure_station_offset))
+        self.route_path.setText(f'<b>{os.path.basename(inp.route_path) or "(없음)"}</b>')
+        self.route_path.setToolTip(inp.route_path)
+        self.section_info.setText(section_summary(inp, self.project.settings.target_directory))
 
     def _start_dir(self, path):
         return os.path.dirname(path) if path else (os.path.dirname(self.project.path) if self.project.path else '')
@@ -126,6 +173,30 @@ class InputPanel(QWidget):
                                               '엑셀 (*.xlsx);;모든 파일 (*)')
         if path:
             self.project.inputs.structure_excel_path = path
+            self.refresh()
+            self.changed.emit()
+
+    def choose_route(self):
+        path, _ = QFileDialog.getOpenFileName(self, 'BVE 노선 파일(route.csv) 선택',
+                                              self._start_dir(self.project.inputs.route_path),
+                                              'BVE 노선 (*.csv);;모든 파일 (*)')
+        if path:
+            self.project.inputs.route_path = path
+            self.refresh()
+            self.changed.emit()
+
+    def choose_section(self, structure: str):
+        path, _ = QFileDialog.getOpenFileName(self, f'{structure} 단면 오브젝트 CSV 선택',
+                                              self._start_dir(self.project.inputs.section_paths.get(structure, '')),
+                                              'BVE 오브젝트 (*.csv);;모든 파일 (*)')
+        if path:
+            self.project.inputs.section_paths[structure] = path
+            self.refresh()
+            self.changed.emit()
+
+    def clear_sections(self):
+        if self.project.inputs.section_paths:
+            self.project.inputs.section_paths = {}
             self.refresh()
             self.changed.emit()
 

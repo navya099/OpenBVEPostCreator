@@ -1,0 +1,143 @@
+"""구조물 단면: route.csv 의 .wall/.dike 를 따라가 측점별 오브젝트를 찾고 자른다 (가상 노선)"""
+import os
+from pathlib import Path
+
+import pytest
+
+from project.project import Project
+from project.structures import (RouteStructures, StructureSections, find_object_root, floor_height, read_text,
+                                wall_distance)
+
+FIX = Path(__file__).parent / 'fixtures' / 'yongmun_hongcheon'
+
+
+def _extrude(points, texture='concrete.jpg'):
+    """(x, y) 꺾은선을 z 0~25 로 뽑은 오브젝트 CSV"""
+    lines = ['CreateMeshBuilder,']
+    lines += [f'AddVertex, {x}, {y}, {z},' for x, y in points for z in (0, 25)]
+    lines += [f'AddFace, {2 * i}, {2 * i + 1}, {2 * i + 3}, {2 * i + 2},' for i in range(len(points) - 1)]
+    return '\n'.join(lines + [f'LoadTexture, {texture},'])
+
+
+TUNNEL = [(-2.6, 0.0), (-3.0, 4.0), (3.4, 4.0), (3.0, 0.0)]      # 벽이 기운 비대칭 단선 터널
+GROUND = [(-6.0, -3.0), (-4.0, -0.7), (4.0, -0.7), (6.0, -3.0)]
+
+
+@pytest.fixture
+def route(tmp_path):
+    """Railway/Route/노선/route.csv + Railway/Object/…"""
+    objects, folder = tmp_path / 'Railway' / 'Object', tmp_path / 'Railway' / 'Route' / '노선'
+    (objects / '터널').mkdir(parents=True)
+    (folder / '구간').mkdir(parents=True)
+    (objects / '터널' / 'natm.csv').write_text(_extrude(TUNNEL), encoding='utf-8')
+    (objects / '토공.csv').write_text(_extrude(GROUND, 'grass.jpg'), encoding='utf-8')
+    (folder / '목록.txt').write_text('.WallL(5) 터널\\natm.csv,,;\n.Wallr(5) null.csv,,;\n.dikeL(2) 토공.csv,;설명\n'
+                                     '.dikeR(2) null.csv\n.WallL(6) 없는것.csv\n.WallR(6) 터널\\natm.csv\n',
+                                     encoding='cp949')
+    (folder / '구간' / '구조물.txt').write_text(
+        '0\n.dike 0;-1;2;,.dike 1;-1;9\n,;T1\n110\n.wall 0;-1;5;\n.dikeend 0;\n.freeobj 0;60;\n'
+        '200\n.wallend 0;\n.dike 0;-1;2;\n300,.wall 1;0;5\n350,.wall 0;-1;6\n', encoding='utf-8')
+    path = folder / 'route.csv'
+    path.write_text('With Structure\n$Include(목록.txt)\nWith Track\n$Include(구간\\구조물.txt:1000)\n$Include(없음.txt)\n',
+                    encoding='utf-8')
+    return str(path)
+
+
+def test_route_structures_by_station(route):
+    r = RouteStructures.load(route)
+    assert [os.path.basename(p) for p in r.missing] == ['없음.txt']
+    assert r.paths_at(1050) == ['토공.csv']
+    assert r.paths_at(1099.9) == ['토공.csv']
+    assert r.paths_at(1100) == ['터널\\natm.csv']         # 1110 의 명령은 그 블록 시작(1100)부터
+    assert r.paths_at(1199) == ['터널\\natm.csv']
+    assert r.paths_at(1200) == ['토공.csv']
+    assert r.paths_at(1310) == ['토공.csv']               # 레일 1 의 벽은 무시
+    assert r.paths_at(1360) == ['없는것.csv', '토공.csv']   # 방향 -1 은 왼쪽 오브젝트만
+    assert r.paths_at(990) == []
+
+
+def test_sections_and_clearance(route, tmp_path):
+    s = StructureSections(route)
+    assert s.object_root == str(tmp_path / 'Railway' / 'Object')
+    for station in (1100, 1112.5, 1124.99):               # 블록 끝면과 겹쳐도 잘린다
+        section = s.section_at(station, '터널')
+        assert len(section) == 6                          # 면 3개 × 삼각형 2
+        assert wall_distance(section, -1, 2.0) == pytest.approx(2.8)
+        assert wall_distance(section, 1, 2.0) == pytest.approx(3.2)
+        assert wall_distance(section, 1, 9.0) is None
+    ground = s.section_at(1050, '토공')
+    assert floor_height(ground, -3.3, 0.3) == pytest.approx(-0.7)
+    assert floor_height(ground, -9.0, 0.3) is None
+    assert s.missing_at(1360) == ['없는것.csv']
+
+
+def test_fallback_to_section_paths(route, tmp_path):
+    natm = str(tmp_path / 'Railway' / 'Object' / '터널' / 'natm.csv')
+    s = StructureSections('', {'터널': natm})
+    assert s.section_at(500, '터널') and not s.section_at(500, '토공')
+    s = StructureSections(route, {'토공': natm, '교량': '없는파일.csv'})
+    assert s.paths_at(500, '토공') == [natm]               # 노선 파일에 구조물이 없는 측점
+    assert s.paths_at(500, '교량') == []
+    assert s.paths_at(1050, '토공')[0].endswith('토공.csv')   # 노선 파일이 먼저
+
+
+def test_object_root_from_target_directory(tmp_path):
+    route = tmp_path / 'elsewhere' / 'route.csv'
+    target = os.path.join(str(tmp_path), 'Railway', 'Object', '노선', 'post')
+    assert find_object_root(str(route), target) == os.path.join(str(tmp_path), 'Railway', 'Object')
+    assert find_object_root(str(route)) == ''
+
+
+def test_read_text_encodings(tmp_path):
+    for encoding in ('utf-8', 'utf-8-sig', 'cp949'):
+        (tmp_path / 'a.txt').write_text('터널', encoding=encoding)
+        assert read_text(str(tmp_path / 'a.txt')) == '터널'
+
+
+def test_project_keeps_section_paths_relative(route, tmp_path):
+    p = Project()
+    p.inputs.route_path = route
+    p.inputs.section_paths = {'터널': str(tmp_path / 'Railway' / 'Object' / '터널' / 'natm.csv')}
+    path = p.save(str(tmp_path / 'p.bvepost'))
+    text = Path(path).read_text(encoding='utf-8')
+    assert str(tmp_path) not in text and 'Railway/Object/터널/natm.csv' in text
+    assert Project.load(path).inputs == p.inputs
+
+
+def test_views_show_structure(route, request):
+    pytest.importorskip('PySide6')
+    pytest.importorskip('pyqtgraph')
+    pytest.importorskip('pytestqt')
+    qtbot = request.getfixturevalue('qtbot')
+    from model.sign import Sign
+    from project.project import DEFAULT_OFFSET
+    from qtui.input_panel import InputPanel
+    from qtui.viewports import ViewportPanel
+    p = Project()
+    p.inputs.alignment_path = str(FIX / 'bve_alignment.txt')
+    p.inputs.route_path = route
+    p.settings.alignment_type, p.settings.offset = '준고속철도', dict(DEFAULT_OFFSET)
+    p.signs = [Sign('거리표', station=1110, label_station=1110, point='km표', structure='터널'),
+               Sign('거리표', station=1050, label_station=1050, point='km표'),
+               Sign('거리표', station=1360, label_station=1360, point='km표', structure='교량')]
+    view = ViewportPanel(p)
+    qtbot.addWidget(view)
+    view.set_selection([p.signs[0].id])
+    text = view.section.info.text()
+    assert '벽 x -2.80' in text and '벽 속 1.75m' in text and 'natm.csv' in text
+    p.signs[0].x = 2.8                                    # 벽에 맞추면 표시가 바뀐다
+    view.update_signs()
+    assert '벽에 맞음' in view.section.info.text()
+    view.set_selection([p.signs[1].id])
+    assert '바닥에서 0.70m 떠 있음' in view.section.info.text()
+    view.set_selection([p.signs[2].id])
+    assert '없는것.csv' not in view.section.info.text().split('단면:')[-1]
+
+    panel = InputPanel(p)
+    qtbot.addWidget(panel)
+    assert '구간 4개' in panel.section_info.text() and 'Object' in panel.section_info.text()
+    p.inputs.section_paths['교량'] = '없음.csv'
+    panel.refresh()
+    assert '파일 없음 — 교량' in panel.section_info.text()
+    panel.clear_sections()
+    assert p.inputs.section_paths == {}

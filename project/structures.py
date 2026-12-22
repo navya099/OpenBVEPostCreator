@@ -1,0 +1,214 @@
+"""구조물 단면: 노선 파일(route.csv)이 세우는 노반·교량·터널 오브젝트를 측점으로 찾아 메시·단면을 준다 (Qt 없음)
+
+- route.csv 의 $Include(파일:측점보정) 를 따라가 .WallL/R·.DikeL/R 정의와 레일 0 의 .wall/.dike 구간을 모은다.
+  .wall·.dike 는 25m 블록마다 놓이고 블록 시작이 오브젝트 원점이다 (중간 측점의 명령은 그 블록 시작부터).
+- 노선 파일이 없거나 오브젝트를 못 찾으면 구조물 종류별로 지정한 CSV 를 쓴다.
+단면은 메시를 z = 측점 - 블록 시작 에서 자른 선분 [((x, y), (x, y), 텍스처)] — 선로 좌표 (오른쪽 +x, 레일면 0).
+"""
+import math
+import os
+import re
+from bisect import bisect_right
+from dataclasses import dataclass, field
+
+from infrastructure.csvmesh import MeshPart, parse_csv_mesh
+
+BLOCK = 25.0
+CUT_MARGIN = 0.5          # 블록 끝면과 겹치는 자리에서는 이만큼 안쪽을 자른다
+KINDS = ('wall', 'dike')
+
+_DEFINE = re.compile(r'^(?:structure)?\.(wall|dike)([lr])\s*\(\s*(\d+)\s*\)(?:\.load)?\s*(.+)$', re.I)
+_TRACK = re.compile(r'^(?:track)?\.(wall|dike)(end)?\b\s*(.*)$', re.I)
+_INCLUDE = re.compile(r'^\$include\s*\((.*)\)$', re.I)
+_NUMBER = re.compile(r'^-?\d+(?:\.\d+)?$')
+
+
+def read_text(path: str) -> str:
+    with open(path, 'rb') as f:
+        data = f.read()
+    for encoding in ('utf-8-sig', 'cp949'):
+        try:
+            return data.decode(encoding)
+        except UnicodeDecodeError:
+            pass
+    return data.decode('utf-8', errors='replace')
+
+
+def _native(path: str) -> str:
+    return os.path.normpath(path.strip().replace('\\', os.sep).replace('/', os.sep))
+
+
+def find_object_root(route_path: str, target_directory: str = '') -> str:
+    """BVE Object 폴더: 노선 파일의 위쪽 폴더에 있는 Object, 없으면 대상 폴더 경로 안의 Object"""
+    folder = os.path.dirname(os.path.abspath(route_path))
+    while True:
+        if os.path.isdir(os.path.join(folder, 'Object')):
+            return os.path.join(folder, 'Object')
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            break
+        folder = parent
+    parts = _native(target_directory).split(os.sep) if target_directory else []
+    names = [p.lower() for p in parts]
+    return os.sep.join(parts[:names.index('object') + 1]) if 'object' in names else ''
+
+
+@dataclass
+class RouteStructures:
+    """노선 파일에서 읽은 레일 0 의 구조물 배치"""
+    objects: dict = field(default_factory=dict)      # (wall|dike, l|r, 번호) → Object 폴더 기준 경로
+    events: list = field(default_factory=list)       # (블록 번호, 종류, (방향, 번호) | None=끝)
+    missing: list = field(default_factory=list)      # 못 찾은 $Include 파일
+
+    @classmethod
+    def load(cls, route_path: str) -> 'RouteStructures':
+        out = cls()
+        raw = []
+        out._read(os.path.abspath(route_path), 0.0, [0.0], raw, ())
+        raw.sort(key=lambda e: e[0])                 # 측점 순 (같은 측점은 파일에 나온 순서)
+        out.events = [(math.floor(station / BLOCK + 1e-9), kind, value) for station, kind, value in raw]
+        out._timeline = {}
+        for kind in KINDS:
+            events = [(block, value) for block, k, value in out.events if k == kind]
+            out._timeline[kind] = ([b for b, _ in events], [v for _, v in events])
+        return out
+
+    def _read(self, path, offset, position, raw, stack):
+        if path in stack:
+            return
+        try:
+            text = read_text(path)
+        except OSError:
+            self.missing.append(path)
+            return
+        for line in text.splitlines():
+            for expr in line.split(','):
+                expr = expr.strip()
+                if not expr or expr.startswith(';'):
+                    continue
+                if _NUMBER.match(expr):
+                    position[0] = float(expr) + offset
+                    continue
+                m = _INCLUDE.match(expr)
+                if m:
+                    name, _, shift = m[1].split(';')[0].rpartition(':')
+                    if not name or not _NUMBER.match(shift.strip()):
+                        name, shift = m[1].split(';')[0], '0'
+                    self._read(os.path.join(os.path.dirname(path), _native(name)), offset + float(shift),
+                               position, raw, stack + (path,))
+                    continue
+                m = _DEFINE.match(expr)
+                if m:
+                    self.objects[m[1].lower(), m[2].lower(), int(m[3])] = m[4].split(';')[0].strip()
+                    continue
+                m = _TRACK.match(expr)
+                if m:
+                    self._track(m, position[0], raw)
+
+    @staticmethod
+    def _track(m, station, raw):
+        try:
+            args = [int(float(a)) if a.strip() else 0 for a in m[3].strip().strip('()').rstrip(';').split(';')]
+        except ValueError:
+            return
+        args += [0] * (3 - len(args))
+        if args[0] == 0:                             # 본선(레일 0)만
+            raw.append((station, m[1].lower(), None if m[2] else (args[1], args[2])))
+
+    def paths_at(self, station: float) -> list[str]:
+        """그 측점의 블록에 놓이는 오브젝트 (Object 폴더 기준 경로, null 오브젝트 제외)"""
+        block = math.floor(station / BLOCK + 1e-9)
+        out = []
+        for kind in KINDS:
+            blocks, values = self._timeline[kind]
+            i = bisect_right(blocks, block) - 1
+            if i < 0 or values[i] is None:
+                continue
+            direction, index = values[i]
+            for side in ('l', 'r'):
+                if direction and (side == 'l') != (direction < 0):      # -1 왼쪽만, 1 오른쪽만, 0 둘 다
+                    continue
+                path = self.objects.get((kind, side, index))
+                if path and os.path.splitext(re.split(r'[\\/]', path)[-1])[0].lower() != 'null':
+                    out.append(path)
+        return out
+
+
+def cut_mesh(parts: list[MeshPart], z: float) -> list:
+    """z 평면으로 자른 선분"""
+    out = []
+    for part in parts:
+        for tri in part.triangles():
+            v = [part.vertices[i] for i in tri]
+            points = []
+            for a, b in ((v[0], v[1]), (v[1], v[2]), (v[2], v[0])):
+                if (a[2] - z) * (b[2] - z) < 0:
+                    k = (z - a[2]) / (b[2] - a[2])
+                    points.append((a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k))
+            if len(points) == 2:
+                out.append((points[0], points[1], part.texture))
+    return out
+
+
+class StructureSections:
+    """프로젝트의 구조물 오브젝트 — 노선 파일 우선, 없으면 종류별 지정 CSV"""
+
+    def __init__(self, route_path: str = '', section_paths: dict | None = None, target_directory: str = ''):
+        self.section_paths = section_paths or {}
+        self.route = RouteStructures.load(route_path) if route_path else None
+        self.object_root = find_object_root(route_path, target_directory) if route_path else ''
+        self._meshes = {}
+
+    def _mesh(self, path):
+        if path not in self._meshes:
+            try:
+                self._meshes[path] = parse_csv_mesh(read_text(path).splitlines())
+            except (OSError, ValueError):
+                self._meshes[path] = []
+        return self._meshes[path]
+
+    def paths_at(self, station: float, structure: str) -> list[str]:
+        """쓸 오브젝트 파일 (있는 것만)"""
+        if self.route and self.object_root:
+            found = [os.path.join(self.object_root, _native(p)) for p in self.route.paths_at(station)]
+            found = [p for p in found if self._mesh(p)]
+            if found:
+                return found
+        path = self.section_paths.get(structure)
+        return [path] if path and self._mesh(path) else []
+
+    def missing_at(self, station: float) -> list[str]:
+        """노선 파일에는 있는데 읽지 못한 오브젝트 이름"""
+        if not self.route:
+            return []
+        return [p for p in self.route.paths_at(station)
+                if not self.object_root or not self._mesh(os.path.join(self.object_root, _native(p)))]
+
+    def parts_at(self, station: float, structure: str) -> list[MeshPart]:
+        return [part for path in self.paths_at(station, structure) for part in self._mesh(path)]
+
+    def section_at(self, station: float, structure: str) -> list:
+        z = station - math.floor(station / BLOCK + 1e-9) * BLOCK
+        return cut_mesh(self.parts_at(station, structure), min(max(z, CUT_MARGIN), BLOCK - CUT_MARGIN))
+
+
+def wall_distance(section, side: int, y: float) -> float | None:
+    """높이 y 에서 선로 중심 → 안쪽 벽면까지 거리 (side: -1 왼쪽, 1 오른쪽)"""
+    xs = []
+    for (x1, y1), (x2, y2), _ in section:
+        if min(y1, y2) <= y <= max(y1, y2) and y1 != y2:
+            x = x1 + (x2 - x1) * (y - y1) / (y2 - y1)
+            if x * side > 0:
+                xs.append(abs(x))
+    return min(xs) if xs else None
+
+
+def floor_height(section, x: float, below: float) -> float | None:
+    """x 자리에서 below 이하로 가장 높은 면의 높이 (표지판 기둥이 설 바닥)"""
+    ys = []
+    for (x1, y1), (x2, y2), _ in section:
+        if min(x1, x2) <= x <= max(x1, x2) and x1 != x2:
+            y = y1 + (y2 - y1) * (x - x1) / (x2 - x1)
+            if y <= below:
+                ys.append(y)
+    return max(ys) if ys else None

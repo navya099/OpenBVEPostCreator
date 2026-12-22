@@ -14,6 +14,7 @@ from model.sign import KINDS, Sign
 FORMAT = 'bvepostcreator-project'
 VERSION = 1
 EXTENSION = '.bvepost'
+INPUT_PATHS = ('alignment_path', 'structure_excel_path', 'route_path')
 
 # 종류별 주요점 (표지판 표시 기준)
 POINTS = {'거리표': ('km표', 'm표'), '곡선표': ('SP', 'PC', 'CP', 'PS', 'BC', 'EC'), '기울기표': ('BVC', 'VIP', 'EVC')}
@@ -30,6 +31,8 @@ class ProjectInputs:
     alignment_path: str = ''
     structure_excel_path: str = ''
     structure_station_offset: float = 0.0
+    route_path: str = ''                   # BVE 노선 파일 (route.csv) — 구조물 단면 보기용
+    section_paths: dict = field(default_factory=dict)    # {'토공': 오브젝트 CSV, ...} 노선 파일에서 못 찾을 때
 
 
 @dataclass
@@ -148,8 +151,9 @@ class Project:
     def to_dict(self, base_dir: str = '') -> dict:
         inputs = {f.name: getattr(self.inputs, f.name) for f in fields(self.inputs)}
         settings = {f.name: getattr(self.settings, f.name) for f in fields(self.settings)}
-        for key in ('alignment_path', 'structure_excel_path'):
+        for key in INPUT_PATHS:
             inputs[key] = _relative(inputs[key], base_dir)
+        inputs['section_paths'] = {k: _relative(v, base_dir) for k, v in self.inputs.section_paths.items() if v}
         settings['target_directory'] = _relative(settings['target_directory'], base_dir)
         if settings['offset']:
             settings['offset'] = {k: list(v) for k, v in settings['offset'].items()}
@@ -164,8 +168,9 @@ class Project:
             raise ValueError(f"더 새 버전의 프로젝트 파일입니다 (버전 {data['version']}).")
         inputs = ProjectInputs(**_known(ProjectInputs, data.get('inputs', {})))
         settings = ProjectSettings(**_known(ProjectSettings, data.get('settings', {})))
-        for key in ('alignment_path', 'structure_excel_path'):
+        for key in INPUT_PATHS:
             setattr(inputs, key, _absolute(getattr(inputs, key), base_dir))
+        inputs.section_paths = {k: _absolute(v, base_dir) for k, v in (inputs.section_paths or {}).items()}
         settings.target_directory = _absolute(settings.target_directory, base_dir)
         if settings.offset:
             settings.offset = {k: tuple(v) for k, v in settings.offset.items()}

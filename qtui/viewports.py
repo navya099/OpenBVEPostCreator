@@ -13,9 +13,10 @@ import pyqtgraph as pg
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QLabel, QMenu, QTabWidget, QVBoxLayout, QWidget
 
-from infrastructure.csvmesh import template_mesh
+from infrastructure.csvmesh import bounds, template_mesh
 from project.geometry import TrackGeometry, structure_spans
 from project.project import Project
+from project.structures import BLOCK, StructureSections, floor_height, wall_distance
 
 KIND_COLOR = {'거리표': '#2e7d32', '곡선표': '#1565c0', '기울기표': '#c62828'}
 SOURCE_SYMBOL = {'auto': 'o', 'edited': 'd', 'manual': 's'}
@@ -23,6 +24,8 @@ STRUCT_COLOR = {'교량': (30, 136, 229), '터널': (97, 97, 97)}
 SELECT_PEN = pg.mkPen('#ff9800', width=3)
 GAUGE = 1.435
 RANGE_3D = 150.0
+RANGE_STRUCTURE_3D = 50.0      # 구조물 메시는 무거워서 표지판 앞뒤만
+SECTION_MARGIN = 2.5           # 횡단: 표지판 바깥으로 보여 주는 폭
 
 pg.setConfigOptions(antialias=True, background='w', foreground='#333')
 
@@ -34,6 +37,7 @@ class ViewData:
         self.key = None
         self.geometry: TrackGeometry | None = None
         self.spans = {'교량': [], '터널': []}
+        self.sections = StructureSections()
         self.message = ''
 
     def load(self, project: Project):
@@ -56,6 +60,14 @@ class ViewData:
         except Exception:
             self.spans = {'교량': [], '터널': []}
 
+        try:
+            self.sections = StructureSections(project.inputs.route_path, dict(project.inputs.section_paths),
+                                              project.settings.target_directory)
+            if self.sections.route and self.sections.route.missing and not self.sections.route.objects:
+                raise OSError('노선 파일을 읽지 못했습니다')
+        except Exception:
+            self.sections = StructureSections('', dict(project.inputs.section_paths))
+
     @staticmethod
     def project_key(project):
         def stamp(path):
@@ -64,7 +76,9 @@ class ViewData:
             except OSError:
                 return path, None
         inp = project.inputs
-        return stamp(inp.alignment_path), stamp(inp.structure_excel_path), inp.structure_station_offset
+        return (stamp(inp.alignment_path), stamp(inp.structure_excel_path), inp.structure_station_offset,
+                stamp(inp.route_path), project.settings.target_directory,
+                tuple((k, stamp(v)) for k, v in sorted(inp.section_paths.items())))
 
 
 def _spots(project, geometry, signs, xy):
@@ -340,8 +354,11 @@ class SectionView(_PlotView):
             centers.append((settings.track_direction or {}).get('sub', 1) * settings.track_distance)
         span = max([abs(p.x) for p in placements] + [abs(c) for c in centers]) + 2.5
         # 지면: 토공에서만 (교량은 한참 아래, 터널은 height 가 위 지형까지라 횡단 축척을 망친다)
+        # 구조물 오브젝트가 있으면 실제 단면을 그리고, 없으면 토공만 지면선
         ground = -(frame.z - frame.ground) if frame else None
-        if sign.structure == '토공' and ground is not None and abs(ground) <= 8:
+        section = self.data.sections.section_at(sign.station, sign.structure) if self.data else []
+        self._draw_structure(section, span)
+        if not section and sign.structure == '토공' and ground is not None and abs(ground) <= 8:
             self._add_static(pg.PlotDataItem([-span, span], [ground, ground], pen=pg.mkPen('#a1887f', width=2)))
         for c in centers:
             self._add_static(pg.PlotDataItem([c - 1.3, c + 1.3], [-0.2, -0.2], pen=pg.mkPen('#8d6e63', width=5)))
@@ -358,17 +375,59 @@ class SectionView(_PlotView):
             else:
                 self._add_static(pg.ScatterPlotItem([pl.x], [pl.y], size=12, brush=pg.mkBrush(KIND_COLOR[sign.kind])))
             self._add_static(pg.ScatterPlotItem([pl.x], [pl.y], symbol='+', size=14, pen=SELECT_PEN))
-            lines.append(f'{"상선" if pl.track == "sub" else "본선"} x {pl.x:g}, y {pl.y:g}, 회전 {pl.rotation:g}°')
+            line = f'{"상선" if pl.track == "sub" else "본선"} x {pl.x:g}, y {pl.y:g}, 회전 {pl.rotation:g}°'
+            if section:
+                line += _clearance(section, sign.structure, pl, parts)
+            lines.append(line)
         default = '' if (sign.x is None and sign.y is None) else ' (표지판별 값)'
         header = (f'{sign.kind} {sign.point} · 측점 {sign.station:g} · {sign.structure} · {sign.template}'
                   f'{"" if parts else " (메시 없음)"}')
+        if section:
+            names = self.data.sections.paths_at(sign.station, sign.structure)
+            lines.append('단면: ' + ', '.join(os.path.basename(p) for p in names))
+        elif self.data and (missing := self.data.sections.missing_at(sign.station)):
+            lines.append('⚠ 단면 오브젝트를 읽지 못함: ' + ', '.join(missing))
         self.info.setText('\n'.join([header] + lines) + default)
         self.info.adjustSize()
         self.info.show()
-        self.autoRange(padding=0.15)
+        if section:       # 비탈·교각까지 다 보이면 표지판이 너무 작아진다
+            tops = [y for a, b, _ in section for x, y in (a, b) if abs(x) <= span and y <= 9]
+            self.setRange(xRange=(-span, span), yRange=(-2.0, max(tops + [3.0]) + 0.3), padding=0.02)
+        else:
+            self.autoRange(padding=0.15)
+
+    def _draw_structure(self, section, span):
+        for grass, color in ((True, '#7cb342'), (False, '#78909c')):
+            xs, ys = [], []
+            for a, b, texture in section:
+                if ('grass' in texture.lower()) == grass and min(abs(a[0]), abs(b[0])) <= span + 10:
+                    xs += [a[0], b[0]]
+                    ys += [a[1], b[1]]
+            if xs:
+                self._add_static(pg.PlotDataItem(xs, ys, connect='pairs', pen=pg.mkPen(color, width=2)))
 
     def _update_selected(self):
         self.update_signs()
+
+
+def _clearance(section, structure, placement, parts) -> str:
+    """표지판과 구조물의 간격: 터널은 판 아래 끝 높이에서 벽까지, 나머지는 기둥 아래에서 바닥까지"""
+    side = -1 if placement.x < 0 else 1
+    if structure == '터널':
+        box = bounds(parts)
+        y = placement.y + (box[1][0] if box else 0.0)
+        wall = wall_distance(section, side, y)
+        if wall is None:
+            return ''
+        gap = wall - abs(placement.x)
+        state = '벽에 맞음' if abs(gap) < 0.05 else f'벽에서 {gap:.2f}m 떨어짐' if gap > 0 else f'⚠ 벽 속 {-gap:.2f}m'
+        return f' · 높이 {y:.2f}m 벽 x {side * wall:.2f} ({state})'
+    floor = floor_height(section, placement.x, placement.y + 0.3)
+    if floor is None:
+        return ' · ⚠ 아래에 바닥이 없음'
+    gap = placement.y - floor
+    state = '바닥에 맞음' if abs(gap) < 0.05 else f'⚠ 바닥에서 {gap:.2f}m 떠 있음' if gap > 0 else f'바닥에 {-gap:.2f}m 묻힘'
+    return f' · 바닥 y {floor:.2f} ({state})'
 
 
 class _FlatGeometry:
@@ -470,6 +529,8 @@ class View3D(QWidget):
             mesh = gl.MeshData(vertexes=np.array(verts, dtype=float), faces=np.array(faces),
                                faceColors=np.array(colors, dtype=float))
             add(gl.GLMeshItem(meshdata=mesh, smooth=False, drawEdges=False, shader=None))
+        if sel:
+            self._add_structures(add, g, sel, o)
         grid = gl.GLGridItem(color=(120, 120, 120, 90))
         grid.setSize(2 * RANGE_3D, 2 * RANGE_3D)
         grid.setSpacing(10, 10)
@@ -477,6 +538,31 @@ class View3D(QWidget):
         add(grid)
         self.view.setCameraPosition(distance=25 if sel else 200, elevation=15,
                                     azimuth=math.degrees(origin.bearing) + 200)
+
+
+    def _add_structures(self, add, g, sel, o):
+        """표지판 앞뒤 구조물 메시 (25m 블록마다). 안쪽 표지판이 보이도록 반투명"""
+        verts, faces, colors, base = [], [], [], 0
+        first = math.floor((sel.station - RANGE_STRUCTURE_3D) / BLOCK)
+        for block in range(first, math.floor((sel.station + RANGE_STRUCTURE_3D) / BLOCK) + 1):
+            station = block * BLOCK
+            f = g.frame(station)
+            (fx, fy), (rx, ry) = f.forward, f.right
+            mid = station + BLOCK / 2
+            structure = next((k for k, spans in self.data.spans.items() for s, e in spans if s <= mid <= e), '토공')
+            for part in self.data.sections.parts_at(station, structure):
+                v = np.array(part.vertices, dtype=float)
+                verts.append(np.column_stack([f.x + rx * v[:, 0] + fx * v[:, 2], f.y + ry * v[:, 0] + fy * v[:, 2],
+                                              f.z + v[:, 1]]) - o)
+                color = (0.42, 0.62, 0.3, 0.45) if 'grass' in part.texture.lower() else (0.5, 0.56, 0.6, 0.22)
+                for tri in part.triangles():
+                    faces.append([base + i for i in tri])
+                    colors.append(color)
+                base += len(v)
+        if faces:
+            mesh = self.gl.MeshData(vertexes=np.vstack(verts), faces=np.array(faces), faceColors=np.array(colors))
+            add(self.gl.GLMeshItem(meshdata=mesh, smooth=False, drawEdges=False, shader=None,
+                                   glOptions='translucent'))
 
 
 def _face_color(kind, part):
