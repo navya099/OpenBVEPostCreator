@@ -355,3 +355,34 @@ def test_bridge_railing_at_inner_edge(tmp_path):
     p = bridge_project(tmp_path, DECK, [(x + 0.05, y) for x, y in RAIL])
     fit(p)
     assert p.signs[0].fit['main'] == pytest.approx(3.0)
+
+
+# 턱 안쪽 면이 수직이고 배수구 판(2.3~3.0, 윗면 -0.27)이 붙어 있다 (psc빔 단선 왼쪽과 같은 모양)
+DRAIN = [(-3.2, -0.9), (-3.2, 0.03), (-3.0, 0.03), (-3.0, -0.27), (-2.3, -0.27), (-2.3, -0.6), (2.4, -0.6),
+         (2.5, 0.03), (2.7, 0.03), (2.7, -0.9)]
+
+
+def test_bridge_stands_on_drain_plate(tmp_path):
+    p = bridge_project(tmp_path, DRAIN, RAIL)
+    sign = p.signs[0]
+    fit(p)
+    radius = pole_radius(sign, '준고속철도')
+    assert sign.fit['main'] == pytest.approx(3.0 - radius - 0.005, abs=0.001)
+    assert sign.pole == pytest.approx(0.27) and '안쪽 판' in sign.fit_note
+    p.settings.track_direction = {'main': 1, 'sub': None}     # 오른쪽은 비스듬한 턱이라 판이 없다
+    fit(p)
+    assert sign.fit['main'] == pytest.approx(2.6) and sign.pole == pytest.approx(-0.03)
+
+
+def test_bridge_foundation_clears_curb(tmp_path):
+    """기초가 있는 템플릿(고속 곡선표 0.4m)은 기초가 턱을 파고들지 않는다. 판이 좁으면 턱 위에"""
+    p = bridge_project(tmp_path, DRAIN)
+    p.settings.alignment_type = '고속철도'
+    p.signs = [sign := Sign('곡선표', station=1110, label_station=1110, point='SP', structure='교량')]
+    fit(p)
+    assert sign.fit['main'] == pytest.approx(2.795, abs=0.005) and sign.pole == pytest.approx(0.27)
+    narrow = [(-2.8 if x == -2.3 else x, y) for x, y in DRAIN]
+    p = bridge_project(tmp_path, narrow, alignment_type='고속철도')
+    p.signs = [sign]
+    fit(p)
+    assert sign.fit['main'] == pytest.approx(3.1)

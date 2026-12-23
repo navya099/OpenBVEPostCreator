@@ -12,9 +12,10 @@
 - y 를 직접 넣었어도 그 높이에서 바닥까지 늘인다. 바닥이 기둥 아래보다 조금(POLE_SHORTEN 이내) 높으면 줄인다.
 - 바닥이 없거나 POLE_EXTEND_MAX 보다 깊으면 템플릿 기둥 그대로 두고 fit_failed 로 표시한다.
 
-교량 — 가장자리 난간 턱에 세우고(x), 판 높이는 그대로 두고 기둥 아래를 턱 윗면에 맞춘다 (Sign.pole)
+교량 — 가장자리 난간 턱 바로 안쪽의 판(배수구 판·상판)에 세우고(x), 판 높이는 그대로 두고 기둥을 그 면까지 늘인다 (Sign.pole)
 - 난간 파이프·방음판 같은 가는 물체는 빼고 가장 바깥의 좁은 윗면을 턱으로 본다 (structures.parapet).
-- 턱 가운데에 세우되, 난간이 있으면 기둥이 겹치지 않게 난간의 선로 쪽에 RAILING_GAP 띄워 세운다 (판도 선로 쪽으로 나와 있다).
+- 기둥(기초가 있으면 기초)이 턱 안쪽 면에서 CURB_GAP 떨어지게 붙여 세운다 — 기둥 전체가 판 위에 올라간다.
+- 턱 안쪽 면이 비스듬해 붙은 판이 없으면 턱 위에 세운다: 턱 가운데에 세우되, 난간이 있으면 기둥이 겹치지 않게 난간의 선로 쪽에 RAILING_GAP 띄워 세운다 (판도 선로 쪽으로 나와 있다).
   그러면 기둥 중심이 턱 밖으로 나갈 만큼 좁으면 턱 안쪽 끝에 세운다.
 - 턱이 없는 상판이거나 x 를 직접 넣었으면 그 x 자리의 상판 윗면에 기둥만 맞춘다.
 - 턱이 기둥 아래보다 POLE_SHORTEN 넘게 높으면(높은 방호벽 등) 맞추지 않고 ⚠ — y 를 턱 높이쯤으로 넣으면 맞춰진다.
@@ -25,13 +26,15 @@ from dataclasses import dataclass
 from infrastructure.csvmesh import template_mesh
 from infrastructure.mounting import POINT_HEIGHT
 from infrastructure.parametric import POLE_TEXTURE
-from project.structures import BLOCK, DECK_LOWEST, StructureSections, floor_height, has_roof, parapet, railing, wall_distance
+from project.structures import BLOCK, DECK_LOWEST, StructureSections, floor_height, has_roof, ledge, parapet, railing, wall_distance
 
 WALL_RANGE = (2.0, 6.0)      # 벽으로 믿는 거리. 더 멀면 옆 선로 너머의 벽이거나 정거장 등 특수 단면
 NEAR_BLOCKS = 2
 POLE_EXTEND_MAX = 3.0
 POLE_SHORTEN = 0.3
 RAILING_GAP = 0.005
+CURB_GAP = 0.005
+FOUNDATION_TOP = 0.41      # 이 높이 아래에만 있는 부품은 기초로 본다
 
 
 @dataclass
@@ -42,7 +45,7 @@ class FitResult:
     poles: int = 0           # 기둥을 바닥에 맞춘 토공 표지판
     poles_borrowed: int = 0
     poles_failed: int = 0    # 바닥을 찾지 못해 기둥을 그대로 둔 것
-    bridges: int = 0         # 난간 턱(없으면 상판)에 맞춘 교량 표지판
+    bridges: int = 0         # 난간 턱 안쪽 판(없으면 턱 위·상판)에 맞춘 교량 표지판
     bridges_borrowed: int = 0
     bridges_failed: int = 0
 
@@ -51,7 +54,7 @@ class FitResult:
         for name, done, near, failed, fallback in (
                 ('터널 벽 자동 맞춤', self.fitted, self.borrowed, self.failed, '기본 오프셋 사용'),
                 ('토공 기둥 바닥 맞춤', self.poles, self.poles_borrowed, self.poles_failed, '기둥 그대로'),
-                ('교량 난간 턱 맞춤', self.bridges, self.bridges_borrowed, self.bridges_failed, '기본 오프셋 사용')):
+                ('교량 난간 맞춤', self.bridges, self.bridges_borrowed, self.bridges_failed, '기본 오프셋 사용')):
             if done or failed:
                 texts.append(f'{name} {done}개' + (f' (경계라 가까운 단면 사용 {near}개)' if near else '')
                              + (f', ⚠ {fallback} {failed}개' if failed else ''))
@@ -153,6 +156,14 @@ def pole_radius(sign, alignment_type: str) -> float:
     return max(abs(v[0]) for v in pole.vertices) if pole else 0.0
 
 
+def foot_size(sign, alignment_type: str) -> tuple[float, float]:
+    """(턱 쪽, 선로 쪽) 으로 기둥·기초가 원점에서 나온 거리. 템플릿은 왼쪽 설치 기준이라 -x 가 턱 쪽"""
+    radius = pole_radius(sign, alignment_type)
+    xs = [v[0] for part in template_mesh(sign.kind, alignment_type, sign.template)
+          if max(v[1] for v in part.vertices) <= FOUNDATION_TOP for v in part.vertices]
+    return max([radius] + [-x for x in xs]), max([radius] + xs)
+
+
 def _curb_position(section, side, center, curb, radius) -> float:
     inner, outer, _ = curb
     rail = railing(section, side, curb, center)
@@ -184,6 +195,14 @@ def fit_bridge(sign, settings, sections: StructureSections) -> tuple[dict, float
             deck = sections.deck_at(station, sign.structure)
             curbs = {t: parapet(deck, side, center) for t, (side, center) in sides.items()}
             if all(c and WALL_RANGE[0] <= (c[0] + c[1]) / 2 <= WALL_RANGE[1] for c in curbs.values()):
+                back, front = foot_size(sign, settings.alignment_type)
+                width = back + front + CURB_GAP
+                ledges = {t: ledge(sections.deck_at(station, sign.structure), sides[t][0], curb, width, sides[t][1])
+                          for t, curb in curbs.items()}
+                if all(h is not None for h in ledges.values()):
+                    fit = {t: round(curb[0] - back - CURB_GAP, 3) for t, curb in curbs.items()}
+                    if min(fit.values()) >= WALL_RANGE[0]:
+                        return result(fit, list(ledges.values()), '교량 난간 턱 안쪽 판', station)
                 radius = pole_radius(sign, settings.alignment_type)
                 fit = {t: round(_curb_position(section, *sides[t], curb, radius), 3) for t, curb in curbs.items()}
                 return result(fit, [c[2] for c in curbs.values()], '교량 난간 턱', station)

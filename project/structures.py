@@ -299,6 +299,27 @@ def parapet(deck, side: int, center: float = 0.0) -> tuple[float, float, float] 
     return inner, outer, top
 
 
+def ledge(deck, side: int, curb: tuple, width: float, center: float = 0.0) -> float | None:
+    """턱(parapet 결과)의 안쪽 면에 바로 붙은 평평한 면(배수구 판·상판)의 높이.
+    턱에서 선로 쪽으로 width 만큼 평평하지 않으면(턱 안쪽 면이 비스듬한 교량 등) None"""
+    inner, _, top = curb
+    if inner <= width:
+        return None
+
+    def height(distance):
+        return floor_height(deck, center + side * distance, math.inf)
+
+    inside = {round((p[0] - center) * side, 4) for a, b, _ in deck for p in (a, b)}
+    edges = [inner] + sorted((e for e in inside if inner - width < e < inner), reverse=True) + [inner - width]
+    heights = []
+    for far, near in zip(edges, edges[1:]):
+        inset = min(0.001, (far - near) / 4)
+        heights += [height(far - inset), height(near + inset)]
+    if any(h is None or h < DECK_LOWEST for h in heights) or max(heights) - min(heights) > 0.03:
+        return None
+    return heights[0] if heights[0] <= top - PARAPET_MIN_STEP else None
+
+
 def railing(section, side: int, curb: tuple, center: float = 0.0) -> float | None:
     """턱(parapet 결과) 위에 있는 난간의 선로 쪽 끝까지 거리. 난간이 없으면 None"""
     inner, outer, top = curb
