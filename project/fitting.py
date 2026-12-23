@@ -29,6 +29,7 @@ from infrastructure.parametric import POLE_TEXTURE
 from project.structures import BLOCK, DECK_LOWEST, StructureSections, floor_height, has_roof, ledge, parapet, \
     railing, track_sides, wall_distance
 
+TRACK_CLEARANCE = 2.1        # 선로 중심에서 이 안에 서면 차량과 부딪힐 수 있다 (직선 건축한계 반폭)
 WALL_RANGE = (2.0, 6.0)      # 벽으로 믿는 거리. 더 멀면 옆 선로 너머의 벽이거나 정거장 등 특수 단면
 NEAR_BLOCKS = 2
 POLE_EXTEND_MAX = 3.0
@@ -128,8 +129,10 @@ def fit_pole(sign, settings, sections: StructureSections) -> tuple[float | None,
     sides = track_sides(settings)
     reason = '토공 바닥을 찾지 못함'
     for station in _nearby(sign.station):
-        section = sections.section_at(station, sign.structure)
-        if not section or has_roof(section):
+        if not sections.section_at(station, sign.structure):
+            continue
+        section = sections.scene_at(station, sign.structure)       # 대피선 노반이 더 높게 깔린 자리도 본다
+        if has_roof(section):
             continue
         if station != sign.station and _is_bridge(sections.deck_at(station, sign.structure), sides):
             continue                            # 옆 블록의 교량 턱·상판을 토공 바닥으로 보지 않는다

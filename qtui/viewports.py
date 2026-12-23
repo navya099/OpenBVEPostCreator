@@ -14,7 +14,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QLabel, QMenu, QTabWidget, QVBoxLayout, QWidget
 
 from infrastructure.csvmesh import template_mesh
-from project.fitting import fit_distance, plate_profile, track_sides
+from project.fitting import TRACK_CLEARANCE, fit_distance, plate_profile, track_sides
 from project.geometry import TrackGeometry, structure_spans
 from project.project import Project
 from project.structures import BLOCK, StructureSections, floor_height, wall_distance
@@ -24,6 +24,7 @@ SOURCE_SYMBOL = {'auto': 'o', 'edited': 'd', 'manual': 's'}
 STRUCT_COLOR = {'교량': (30, 136, 229), '터널': (97, 97, 97)}
 SELECT_PEN = pg.mkPen('#ff9800', width=3)
 GAUGE = 1.435
+SIDING_VIEW = 20.0         # 횡단: 이 안의 대피선은 화면에 다 들어오게 한다
 RANGE_3D = 150.0
 RANGE_STRUCTURE_3D = 50.0      # 구조물 메시는 무거워서 표지판 앞뒤만
 SECTION_MARGIN = 2.5           # 횡단: 표지판 바깥으로 보여 주는 폭
@@ -361,15 +362,21 @@ class SectionView(_PlotView):
         # 지면: 토공에서만 (교량은 한참 아래, 터널은 height 가 위 지형까지라 횡단 축척을 망친다)
         # 구조물 오브젝트가 있으면 실제 단면을 그리고, 없으면 토공만 지면선
         ground = -(frame.z - frame.ground) if frame else None
-        section = self.data.sections.section_at(sign.station, sign.structure) if self.data else []
+        section = self.data.sections.scene_at(sign.station, sign.structure) if self.data else []
+        others = self.data.sections.rail_positions(sign.station) if self.data else {}
+        span = max([span] + [abs(x) + 2.5 for x, _ in others.values() if abs(x) <= SIDING_VIEW])
         self._draw_structure(section, span)
         if not section and sign.structure == '토공' and ground is not None and abs(ground) <= 8:
             self._add_static(pg.PlotDataItem([-span, span], [ground, ground], pen=pg.mkPen('#a1887f', width=2)))
-        for c in centers:
-            self._add_static(pg.PlotDataItem([c - 1.3, c + 1.3], [-0.2, -0.2], pen=pg.mkPen('#8d6e63', width=5)))
+        for c, h, color in [(c, 0.0, '#8d6e63') for c in centers] + [(x, y, '#bcaaa4') for x, y in others.values()]:
+            self._add_static(pg.PlotDataItem([c - 1.3, c + 1.3], [h - 0.2, h - 0.2], pen=pg.mkPen(color, width=5)))
             for side in (-1, 1):
-                self._add_static(pg.ScatterPlotItem([c + side * GAUGE / 2], [0.0], symbol='s', size=7,
+                self._add_static(pg.ScatterPlotItem([c + side * GAUGE / 2], [h], symbol='s', size=7,
                                                     brush=pg.mkBrush('#424242'), pen=None))
+        for rail, (x, y) in others.items():
+            label = pg.TextItem(f'레일 {rail}', color='#6d4c41', anchor=(0.5, 0))
+            label.setPos(x, y - 0.3)
+            self._add_static(label)
         parts = template_mesh(sign.kind, settings.alignment_type, sign.template, sign.pole) if settings.alignment_type else []
         lines = []
         walls = self.data.sections.walls_at(sign.station, sign.structure) if section else []
@@ -386,6 +393,11 @@ class SectionView(_PlotView):
             line = f'{"상선" if pl.track == "sub" else "본선"} x {pl.x:g}, y {pl.y:g}, 회전 {pl.rotation:g}°'
             if section:
                 line += _clearance(section, walls, sign, pl, settings.alignment_type, center)
+            if others:
+                rail = min(others, key=lambda r: abs(others[r][0] - center - pl.x))
+                gap = abs(others[rail][0] - center - pl.x)
+                line += (f' · ⚠ 레일 {rail} 중심에서 {gap:.2f}m (건축한계 {TRACK_CLEARANCE:g}m 안)' if gap < TRACK_CLEARANCE
+                         else f' · 레일 {rail} 중심에서 {gap:.2f}m')
             lines.append(line)
         default = '' if (sign.x is None and sign.y is None) else ' (표지판별 값)'
         if sign.fit_note:
@@ -393,9 +405,9 @@ class SectionView(_PlotView):
         header = (f'{sign.kind} {sign.point} · 측점 {sign.station:g} · {sign.structure} · {sign.template}'
                   f'{"" if parts else " (메시 없음)"}')
         if section:
-            names = self.data.sections.paths_at(sign.station, sign.structure)
+            names = self.data.sections.scene_paths(sign.station, sign.structure)
             lines.append('단면: ' + ', '.join(os.path.basename(p) for p in names))
-        elif self.data and (missing := self.data.sections.missing_at(sign.station)):
+        if self.data and (missing := self.data.sections.missing_at(sign.station, scene=True)):
             lines.append('⚠ 단면 오브젝트를 읽지 못함: ' + ', '.join(missing))
         self.info.setText('\n'.join([header] + lines) + default)
         self.info.adjustSize()
@@ -404,7 +416,8 @@ class SectionView(_PlotView):
         self.info.show()
         if section:       # 비탈·교각까지 다 보이면 표지판이 너무 작아진다
             tops = [y for a, b, _ in section for x, y in (a, b) if abs(x) <= span and y <= 9]
-            self.setRange(xRange=(-span, span), yRange=(-2.0, max(tops + [3.0]) + 0.3), padding=0.02)
+            room = 2.4 if others else 0.3       # 대피선까지 보이면 축척이 작아져 정보 글이 표지판을 가린다
+            self.setRange(xRange=(-span, span), yRange=(-2.0, max(tops + [3.0]) + room), padding=0.02)
         else:
             self.autoRange(padding=0.15)
 
@@ -523,6 +536,8 @@ class View3D(QWidget):
             if len(xs) > 1:
                 pts = np.column_stack([xs, ys, zs]) - o
                 add(gl.GLLinePlotItem(pos=pts, color=(0.3, 0.3, 0.3, 1), width=2, antialias=True))
+        if sel:
+            self._add_other_rails(add, g, sel, o)
         verts, faces, colors = [], [], []
         settings = self.project.settings
         for sign in self.project.signs:
@@ -553,6 +568,19 @@ class View3D(QWidget):
                                     azimuth=math.degrees(origin.bearing) + 200)
 
 
+    def _add_other_rails(self, add, g, sel, o):
+        """대피선·건넘선 레일"""
+        points = []
+        first = math.floor((sel.station - RANGE_3D) / BLOCK)
+        for block in range(first, math.floor((sel.station + RANGE_3D) / BLOCK) + 1):
+            a, b = g.frame(block * BLOCK), g.frame((block + 1) * BLOCK)
+            for x0, y0, x1, y1 in self.data.sections.other_rails(block * BLOCK).values():
+                for off in (-GAUGE / 2, GAUGE / 2):
+                    for f, x, y in ((a, x0 + off, y0), (b, x1 + off, y1)):
+                        points.append((f.x + f.right[0] * x - o[0], f.y + f.right[1] * x - o[1], f.z + y - o[2]))
+        if points:
+            add(self.gl.GLLinePlotItem(pos=np.array(points), color=(0.55, 0.45, 0.4, 1), width=2, mode='lines', antialias=True))
+
     def _add_structures(self, add, g, sel, o):
         """표지판 앞뒤 구조물 메시 (25m 블록마다). 안쪽 표지판이 보이도록 반투명"""
         verts, faces, colors, base = [], [], [], 0
@@ -563,7 +591,7 @@ class View3D(QWidget):
             (fx, fy), (rx, ry) = f.forward, f.right
             mid = station + BLOCK / 2
             structure = next((k for k, spans in self.data.spans.items() for s, e in spans if s <= mid <= e), '토공')
-            for part in self.data.sections.parts_at(station, structure):
+            for part in self.data.sections.scene_parts(station, structure):
                 v = np.array(part.vertices, dtype=float)
                 verts.append(np.column_stack([f.x + rx * v[:, 0] + fx * v[:, 2], f.y + ry * v[:, 0] + fy * v[:, 2],
                                               f.z + v[:, 1]]) - o)

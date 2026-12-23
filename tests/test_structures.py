@@ -161,7 +161,9 @@ def test_views_show_structure(route, request):
     view.set_selection([p.signs[1].id])
     assert '바닥에서 0.70m 떠 있음' in view.section.info.text()
     view.set_selection([p.signs[2].id])
-    assert '없는것.csv' not in view.section.info.text().split('단면:')[-1]
+    lines = view.section.info.text().split('\n')
+    assert '없는것.csv' not in next(t for t in lines if t.startswith('단면:'))
+    assert any('읽지 못함' in t and '없는것.csv' in t for t in lines)          # 일부만 못 읽어도 알린다
 
     panel = InputPanel(p)
     qtbot.addWidget(panel)
@@ -171,3 +173,64 @@ def test_views_show_structure(route, request):
     assert '파일 없음 — 교량' in panel.section_info.text()
     panel.clear_sections()
     assert p.inputs.section_paths == {}
+
+
+def test_siding_rails_and_their_structures(tmp_path):
+    """대피선: .rail 위치를 블록 안에서 잇고, 그 레일의 노반도 보기·토공 바닥에 넣는다 (터널·교량 맞춤에는 안 쓴다)"""
+    objects = tmp_path / 'Object'
+    objects.mkdir()
+    (objects / 'G.csv').write_text(_extrude([(-4.0, -0.7), (4.0, -0.7)]), encoding='utf-8')
+    (objects / 'S.csv').write_text(_extrude([(-3.0, -0.6), (3.0, -0.6)]), encoding='utf-8')
+    route = tmp_path / 'route.csv'
+    route.write_text('.dikeL(1) G.csv\n.dikeL(2) S.csv\n.dikeL(3) 없음.csv\n0,.dike 0;-1;1,.railtype 5;1\n'
+                     '100,.rail 5;0;0;0,.rail 7;300\n125,.rail 5;-2;,.dike 5;-1;2\n150,.rail 5;-6;0.2\n'
+                     '200,.dike 5;-1;3\n225,.railend 5;-6.5', encoding='utf-8')
+    s = StructureSections(str(route))
+    assert s.rail_positions(50) == {} and s.rail_positions(110) == {5: (pytest.approx(-0.8), 0.0)}   # 먼 레일 7 은 뺀다
+    assert s.rail_positions(125)[5] == (-2.0, 0.0)
+    assert s.rail_positions(137.5)[5] == (pytest.approx(-4.0), pytest.approx(0.1))
+    assert s.rail_positions(190)[5] == (-6.0, 0.2) and s.rail_positions(212.5)[5][0] == pytest.approx(-6.25)
+    assert s.rail_positions(225) == {}
+    assert floor_height(s.section_at(160, '토공'), -7.0, 0.3) is None              # 본선 것만
+    assert floor_height(s.scene_at(160, '토공'), -7.0, 0.3) == pytest.approx(-0.4)
+    assert floor_height(s.scene_at(137.5, '토공'), -6.5, 0.3) == pytest.approx(-0.5)
+    assert [os.path.basename(p) for p in s.scene_paths(160, '토공')] == ['G.csv', 'S.csv']
+    assert s.missing_at(210) == [] and s.missing_at(210, scene=True) == ['없음.csv']
+    assert [part.vertices[0][0] for part in s.scene_parts(125, '토공')] == [-4.0, -5.0]
+
+    from project.fitting import fit_signs
+    from project.project import DEFAULT_OFFSET, Project
+    from model.sign import Sign
+    p = Project()
+    p.inputs.route_path = str(route)
+    p.settings.alignment_type, p.settings.offset = '준고속철도', dict(DEFAULT_OFFSET)
+    p.signs = [Sign('거리표', station=160, label_station=160, point='km표')]
+    fit_signs(p, s)
+    assert p.signs[0].pole == pytest.approx(0.4)                                    # 대피선 노반 윗면
+
+
+def test_section_view_shows_siding(tmp_path, request):
+    for name in ('PySide6', 'pyqtgraph', 'pytestqt'):
+        pytest.importorskip(name)
+    qtbot = request.getfixturevalue('qtbot')
+    from model.sign import Sign
+    from project.project import DEFAULT_OFFSET
+    from qtui.viewports import ViewportPanel
+    (tmp_path / 'Object').mkdir()
+    (tmp_path / 'Object' / 'G.csv').write_text(_extrude([(-4.0, -0.7), (4.0, -0.7)]), encoding='utf-8')
+    route = tmp_path / 'route.csv'
+    route.write_text('.dikeL(1) G.csv\n0,.dike 0;-1;1\n100,.rail 5;-3.8\n200,.rail 5;-12\n300,.railend 5;-12', encoding='utf-8')
+    p = Project()
+    p.inputs.route_path = str(route)
+    p.settings.alignment_type, p.settings.offset = '준고속철도', dict(DEFAULT_OFFSET)
+    p.signs = [Sign('거리표', station=s, label_station=s, point='km표') for s in (50, 110, 210)]
+    view = ViewportPanel(p)
+    qtbot.addWidget(view)
+    texts = []
+    for sign in p.signs:
+        view.set_selection([sign.id])
+        texts.append(view.section.info.text())
+    assert '레일' not in texts[0]
+    assert '⚠ 레일 5 중심에서 0.50m' in texts[1]
+    assert '레일 5 중심에서 8.70m' in texts[2] and '⚠ 레일' not in texts[2]
+    assert view.section.viewRange()[0][0] < -14                                    # 대피선까지 화면에
