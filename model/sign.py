@@ -33,6 +33,7 @@ class Sign:
         fit, pole: 구조물 단면에 자동으로 맞춘 결과 (project.fitting) — 단면에서 다시 구하므로 저장하지 않는다
             fit = 터널 벽·교량 난간 턱에 맞춘 선로별 x, pole = 토공 바닥·교량 턱까지 기둥을 늘인 길이 (판 높이는 그대로)
         fit_note, fit_failed: 맞춤 설명, 맞추지 못했는지
+        rail_note, rail_failed: 옆 선로(대피선 등)를 피해 옮긴 설명, 옆 선로에 너무 가까운 채로 남았는지
     """
     kind: str
     station: float
@@ -52,6 +53,8 @@ class Sign:
     pole: float = field(default=0.0, compare=False, metadata=DERIVED)
     fit_note: str = field(default='', compare=False, metadata=DERIVED)
     fit_failed: bool = field(default=False, compare=False, metadata=DERIVED)
+    rail_note: str = field(default='', compare=False, metadata=DERIVED)
+    rail_failed: bool = field(default=False, compare=False, metadata=DERIVED)
 
     def __post_init__(self):
         if self.kind not in KINDS:

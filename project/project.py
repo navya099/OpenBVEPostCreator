@@ -52,6 +52,7 @@ class ProjectSettings:
     start_index: dict = field(default_factory=lambda: dict(DEFAULT_START_INDEX))
     bridge_fit: bool = True                # 교량 표지판을 구조물 단면의 난간 턱에 맞춤 (단면을 지정했을 때만)
     pole_fit: bool = True                  # 토공 표지판 기둥을 구조물 단면의 바닥까지 늘임 (단면을 지정했을 때만)
+    rail_fit: bool = True                  # 대피선 등 옆 선로에 너무 가까운 토공 표지판의 x 를 옮김 (노선 파일이 있을 때만)
     tunnel_fit: bool = True                # 터널 표지판 x 를 구조물 단면의 벽에 맞춤 (단면을 지정했을 때만)
 
 

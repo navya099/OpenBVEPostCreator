@@ -81,13 +81,14 @@ class SignTableModel(QAbstractTableModel):
             color = SOURCE_COLOR.get(sign.source)
             return QBrush(color) if color else None
         if role == Qt.ForegroundRole and col in (Column.X, Column.Y):
+            note, failed = self._fit_state(sign, col)
+            if failed:
+                return QBrush(QColor('#c62828'))
             if (sign.x if col == Column.X else sign.y) is None:
-                if col == self._fit_column(sign) and sign.fit_note:      # 단면에 자동 맞춤
-                    return QBrush(QColor('#c62828' if sign.fit_failed else '#00796b'))
-                return QBrush(QColor('#9a9a9a'))       # 구조물 기본 오프셋
+                return QBrush(QColor('#00796b' if note else '#9a9a9a'))      # 단면에 자동 맞춤 / 구조물 기본 오프셋
         if role == Qt.ToolTipRole and col in (Column.X, Column.Y):
-            if col == self._fit_column(sign) and sign.fit_note:
-                return sign.fit_note
+            if note := self._fit_state(sign, col)[0]:
+                return note
             return '비우면 자동 (터널·교량 x 는 단면의 벽·난간 턱, 그 밖은 구조물별 기본 오프셋)'
         if role == Qt.TextAlignmentRole and col in (Column.STATION, Column.LABEL, Column.NO, Column.X, Column.Y):
             return int(Qt.AlignRight | Qt.AlignVCenter)
@@ -98,9 +99,13 @@ class SignTableModel(QAbstractTableModel):
         return None
 
     @staticmethod
-    def _fit_column(sign):
-        """자동 맞춤 결과를 보이는 칸: 터널·교량은 x(벽·난간 턱), 토공은 y(기둥 길이 — y 값은 그대로)"""
-        return Column.Y if sign.structure == '토공' else Column.X
+    def _fit_state(sign, col):
+        """그 칸에 보일 자동 맞춤 (설명, ⚠ 인지): 터널·교량은 x(벽·난간 턱), 토공은 y(기둥 길이 — y 값은 그대로).
+        옆 선로를 피한 결과는 x"""
+        states = [(sign.fit_note, sign.fit_failed)] if col == (Column.Y if sign.structure == '토공' else Column.X) else []
+        if col == Column.X:
+            states.append((sign.rail_note, sign.rail_failed))
+        return '\n'.join(n for n, _ in states if n), any(f for _, f in states)
 
     def _offset(self, sign):
         defaults = self.project.settings.offset or {k: (0.0, 0.0) for k in STRUCTURES}
@@ -121,7 +126,7 @@ class SignTableModel(QAbstractTableModel):
             return sign.structure
         if col in (Column.X, Column.Y):
             text = _fmt(self._offset(sign)[col - Column.X])
-            return f'⚠ {text}' if col == self._fit_column(sign) and sign.fit_failed else text
+            return f'⚠ {text}' if self._fit_state(sign, col)[1] else text
         if col == Column.SOURCE:
             return SOURCE_TEXT.get(sign.source, sign.source)
 

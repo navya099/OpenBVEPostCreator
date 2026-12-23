@@ -402,6 +402,8 @@ class SectionView(_PlotView):
         default = '' if (sign.x is None and sign.y is None) else ' (표지판별 값)'
         if sign.fit_note:
             lines.append(('⚠ ' if sign.fit_failed else '') + sign.fit_note)
+        if sign.rail_note:
+            lines.append(('⚠ ' if sign.rail_failed else '') + sign.rail_note)
         header = (f'{sign.kind} {sign.point} · 측점 {sign.station:g} · {sign.structure} · {sign.template}'
                   f'{"" if parts else " (메시 없음)"}')
         if section:

@@ -89,6 +89,11 @@ class SettingsDialog(QDialog):
         self.bridge_fit.setToolTip('입력 패널에서 노선 파일이나 교량 단면을 골랐을 때만. 턱 안쪽에 붙은 판이 없으면 턱 위에 세운다. x 를 직접 넣은 표지판은 기둥 길이만 맞춘다.')
         self.bridge_fit.setChecked(s.bridge_fit)
         grid.addWidget(self.bridge_fit, len(STRUCTURES) + 4, 0, 1, 3)
+        self.rail_fit = QCheckBox('대피선 등 옆 선로에 너무 가까운 토공 표지판을 옮김')
+        self.rail_fit.setToolTip('입력 패널에서 노선 파일을 골랐을 때만. 옆 선로 중심에서 2.1m 안이면 선로 사이 가운데로, 사이가 4.2m 보다 좁으면 옆 선로 바깥쪽으로 옮긴다.\n'
+                                 '옮길 자리가 없거나 x 를 직접 넣었으면 그대로 두고 표의 x 에 ⚠ 로 보인다. 승강장·전주와 겹치는지는 확인하지 않는다.')
+        self.rail_fit.setChecked(s.rail_fit)
+        grid.addWidget(self.rail_fit, len(STRUCTURES) + 5, 0, 1, 3)
         layout.addWidget(offset_group)
 
         # 선로
@@ -181,6 +186,7 @@ class SettingsDialog(QDialog):
         s.target_directory = self.target.text().strip()
         s.offset = {k: (x.value(), y.value()) for k, (x, y) in self.offset_boxes.items()}
         s.bridge_fit = self.bridge_fit.isChecked()
+        s.rail_fit = self.rail_fit.isChecked()
         s.pole_fit = self.pole_fit.isChecked()
         s.tunnel_fit = self.tunnel_fit.isChecked()
         double = self.mode_double.isChecked()

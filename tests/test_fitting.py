@@ -404,3 +404,99 @@ def test_bridge_foundation_clears_curb(tmp_path):
     p.signs = [sign]
     fit(p)
     assert sign.fit['main'] == pytest.approx(3.1)
+
+
+def test_clear_position():
+    from project.fitting import clear_position
+    assert clear_position([5.0, -4.3], 3.3) == (2.5, '선로 사이로')
+    assert clear_position([1.3, 7.4], 3.3) == (4.35, '선로 사이로')             # 막 갈라진 분기 레일 바깥
+    assert clear_position([3.2], 3.3) == (6.5, '옆 선로 바깥쪽으로')
+    assert clear_position([3.2, 6.4], 3.3) is None                               # 선로를 둘 건너야 한다
+
+
+def _siding(tmp_path, siding, ground=(-12.0, 12.0)):
+    (tmp_path / 'Object').mkdir(exist_ok=True)
+    (tmp_path / 'Object' / 'G.csv').write_text(_extrude([(ground[0], -0.7), (ground[1], -0.7)]), encoding='utf-8')
+    route = tmp_path / 'route.csv'
+    route.write_text(f'.dikeL(1) G.csv\n0,.dike 0;-1;1\n0,.rail 5;{siding}', encoding='utf-8')
+    p = Project()
+    p.inputs.route_path = str(route)
+    p.settings.alignment_type, p.settings.offset = '준고속철도', dict(DEFAULT_OFFSET)
+    p.signs = [Sign('거리표', station=110, label_station=110, point='km표')]
+    return p, p.signs[0]
+
+
+def test_sign_moves_away_from_siding(tmp_path):
+    p, sign = _siding(tmp_path, -5.0)
+    r = fit(p)
+    assert (r.rails, r.rails_failed) == (1, 0) and '옆 선로 피하기 1개' in str(r)
+    assert sign.fit == {'main': 2.5} and sign.x is None and '가운데' not in sign.fit_note
+    assert sign.pole == pytest.approx(0.7) and not sign.rail_failed
+    p, sign = _siding(tmp_path, -3.2)
+    fit(p)
+    assert sign.fit == {'main': 6.5} and '바깥쪽' in sign.rail_note
+    p, sign = _siding(tmp_path, -6.0)                       # 충분히 떨어져 있으면 그대로
+    assert fit(p).rails == 0 and sign.fit == {} and sign.rail_note == ''
+
+
+def test_siding_without_room_warns(tmp_path):
+    p, sign = _siding(tmp_path, -3.2, ground=(-5.0, 12.0))  # 대피선 바깥에 노반이 없다
+    r = fit(p)
+    assert (r.rails, r.rails_failed) == (0, 1)
+    assert sign.fit == {} and sign.rail_failed and '평평하지' in sign.rail_note
+    p, sign = _siding(tmp_path, -5.0)
+    sign.x = 3.3                                            # 직접 넣은 x 는 옮기지 않고 알리기만 한다
+    assert fit(p).rails_failed == 1 and sign.offset(p.settings.offset)[0] == 3.3
+    sign.x = 2.5
+    assert fit(p).rails_failed == 0
+    sign.x, p.settings.rail_fit = None, False
+    r = fit(p)
+    assert (r.rails, r.rails_failed) == (0, 1) and sign.fit == {}
+
+
+def test_double_track_moves_each_side(tmp_path):
+    p, sign = _siding(tmp_path, -5.0)
+    p.settings.track_mode, p.settings.track_distance = 'double', 4.3
+    p.settings.track_direction, p.settings.track_index = {'main': -1, 'sub': 1}, {'main': 0, 'sub': 1}
+    fit(p)
+    assert sign.fit == {'main': 2.5}
+    assert sign.offset(p.settings.offset, 'sub')[0] == p.settings.offset['토공'][0]
+
+
+def test_table_marks_rail_state(tmp_path):
+    pytest.importorskip('PySide6')
+    from qtui.sign_model import Column, SignTableModel
+    p, sign = _siding(tmp_path, -3.2, ground=(-5.0, 12.0))
+    fit(p)
+    assert SignTableModel._fit_state(sign, Column.X) == (sign.rail_note, True)
+    assert SignTableModel._fit_state(sign, Column.Y) == (sign.fit_note, False)
+
+
+def test_helper_rails_are_not_tracks(tmp_path):
+    p, sign = _siding(tmp_path, '-5.0;0;7')
+    route = tmp_path / 'route.csv'
+    text = route.read_text(encoding='utf-8')
+    for name, moved in ((r'경부선\궤도\신선.csv', 1), (r'중앙선\노반\토공\사면좌.csv', 0), (r'장항선\궤도\터널레일.csv', 1),
+                        (r'철도\통신\트로프L.csv', 0), (r'처음\보는것.csv', 1)):
+        route.write_text(f'.Rail(7) {name}\n{text}', encoding='utf-8')
+        assert fit(p).rails == moved, name
+    # null 은 앞의 종류를 따른다
+    for name, moved in ((r'경부선\궤도\신선.csv', 1), (r'중앙선\토공\사면좌.csv', 0)):
+        route.write_text(f'.Rail(7) {name}\n.Rail(4) 경부선\\궤도\\null.CSV\n{text}\n100,.railtype 5;4', encoding='utf-8')
+        assert fit(p).rails == moved, name
+
+
+def test_siding_at_other_level_or_unknown_ground(tmp_path):
+    p, sign = _siding(tmp_path, '-3.2;-6.0')                # 아래로 지나가는 선로
+    assert (fit(p).rails, sign.rail_failed) == (0, False)
+    p, sign = _siding(tmp_path, -3.2)
+    (tmp_path / 'Object' / 'G.csv').unlink()                # 바깥쪽에 땅이 있는지 모르면 옮기지 않는다
+    fit(p)
+    assert sign.fit == {} and sign.rail_failed and '읽지 못해' in sign.rail_note
+
+
+def test_tunnel_does_not_fit_to_cut_slope(tmp_path):
+    p = make(tmp_path, _extrude([(-9.0, 6.0), (-5.0, -0.7), (5.0, -0.7), (9.0, 6.0)]))
+    p.signs = [sign := Sign('거리표', station=110, label_station=110, point='km표', structure='터널')]
+    fit(p)
+    assert sign.fit == {} and sign.fit_failed

@@ -30,8 +30,22 @@ KINDS = ('wall', 'dike')
 _DEFINE = re.compile(r'^(?:structure)?\.(wall|dike)([lr])\s*\(\s*(\d+)\s*\)(?:\.load)?\s*(.+)$', re.I)
 _TRACK = re.compile(r'^(?:track)?\.(wall|dike)(end)?\b\s*(.*)$', re.I)
 _RAIL = re.compile(r'^(?:track)?\.rail(start|end)?(?=[\s(])\s*(.*)$', re.I)
+_RAIL_DEFINE = re.compile(r'^(?:structure)?\.rail\s*\(\s*(\d+)\s*\)(?:\.load)?\s*([^\s;].*)$', re.I)
+_RAIL_TYPE = re.compile(r'^(?:track)?\.railtype(?=[\s(])\s*(.*)$', re.I)
+# 레일 종류가 선로인지 오브젝트 이름으로 본다: 노선 제작자들은 사면·트로프·도로도 보조 레일에 태워 깐다
+_TRACK_NAME = re.compile(r'궤도|레일|\brail', re.I)
+_NOT_TRACK_NAME = re.compile(r'노반|토공|사면|교량|터널|구조물|지형|하천|도로|통신|트로프|전철전력|전차선|grass|road|trough', re.I)
 _INCLUDE = re.compile(r'^\$include\s*\((.*)\)$', re.I)
 _NUMBER = re.compile(r'^-?\d+(?:\.\d+)?$')
+
+
+def _track_object(path: str | None) -> bool | None:
+    """레일 종류의 오브젝트가 선로인지. null 은 알 수 없음(None), 처음 보는 이름은 선로로 본다"""
+    if path is None:
+        return True
+    if os.path.splitext(re.split(r'[\\/]', path)[-1])[0].strip().lower() == 'null':
+        return None
+    return bool(_TRACK_NAME.search(path)) or not _NOT_TRACK_NAME.search(path)
 
 
 def read_text(path: str) -> str:
@@ -76,7 +90,7 @@ class RouteStructures:
     def load(cls, route_path: str) -> 'RouteStructures':
         out = cls()
         raw = []
-        out._rail_events = []
+        out._rail_events, out._type_events, out._rail_objects = [], [], {}
         out._read(os.path.abspath(route_path), 0.0, [0.0], raw, ())
         out._set_rails()
         raw.sort(key=lambda e: e[0])                 # 측점 순 (같은 측점은 파일에 나온 순서)
@@ -122,6 +136,15 @@ class RouteStructures:
                 if m:
                     self._track(m, position[0], raw)
                     continue
+                m = _RAIL_DEFINE.match(expr)
+                if m:
+                    self._rail_objects[int(m[1])] = m[2].split(';')[0].strip()
+                    continue
+                m = _RAIL_TYPE.match(expr)
+                if m:
+                    args = (m[1].strip().strip('()') + ';').split(';')
+                    self._rail_type(position[0], args[0], args[1])
+                    continue
                 m = _RAIL.match(expr)
                 if m:
                     self._rail(m, position[0])
@@ -144,6 +167,14 @@ class RouteStructures:
             return
         if rail > 0:
             self._rail_events.append((math.floor(station / BLOCK + 1e-9), rail, (m[1] or '').lower() == 'end', x, y))
+            if len(args) > 3 and args[3]:
+                self._rail_type(station, args[0], args[3])
+
+    def _rail_type(self, station, rail, index):
+        try:
+            self._type_events.append((math.floor(station / BLOCK + 1e-9), int(float(rail)), int(float(index or 0))))
+        except ValueError:
+            pass
 
     def _set_rails(self):
         """레일별 블록 시작 위치. 빈 값은 앞의 값을 잇는다"""
@@ -154,6 +185,18 @@ class RouteStructures:
             blocks, values = self.rails.setdefault(rail, ([], []))
             blocks.append(block)
             values.append((*here, end))
+        self._types = {}                             # 레일 → ([블록 번호], [선로인지 | None=null])
+        for block, rail, index in sorted(self._type_events, key=lambda e: e[0]):
+            blocks, values = self._types.setdefault(rail, ([], []))
+            blocks.append(block)
+            values.append(_track_object(self._rail_objects.get(index)))
+
+    def is_track(self, station: float, rail: int) -> bool:
+        """그 블록에서 rail 이 선로인지 (사면·트로프·도로 등을 까는 보조 레일이 아닌지).
+        null 은 분기기 오브젝트로 그린 선로일 수도, 끝난 보조 레일일 수도 있어 앞(없으면 뒤)의 종류를 따른다"""
+        blocks, values = self._types.get(rail, ((), ()))
+        i = bisect_right(blocks, math.floor(station / BLOCK + 1e-9))
+        return next((v for v in [*reversed(values[:i]), *values[i:]] if v is not None), True)
 
     def rails_at(self, station: float) -> dict:
         """그 블록에 있는 레일 → 블록 시작·끝의 위치 (x0, y0, x1, y1), 레일 0 기준"""
@@ -266,10 +309,10 @@ class StructureSections:
                 if rail not in used and min(abs(p[0]), abs(p[2])) <= SCENE_RANGE}
 
     def rail_positions(self, station: float) -> dict:
-        """다른 레일 → 그 측점의 (x, y)"""
+        """다른 선로(보조 레일 제외) → 그 측점의 (x, y)"""
         k = station / BLOCK - math.floor(station / BLOCK + 1e-9)
         return {rail: (x0 + (x1 - x0) * k, y0 + (y1 - y0) * k)
-                for rail, (x0, y0, x1, y1) in self.other_rails(station).items()}
+                for rail, (x0, y0, x1, y1) in self.other_rails(station).items() if self.route.is_track(station, rail)}
 
     def _scene(self, station: float, structure: str) -> list[tuple]:
         """본선·부본선에 다른 레일의 오브젝트까지 (파일, x0, y0, x1, y1)"""
