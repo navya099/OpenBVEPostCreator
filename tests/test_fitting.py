@@ -228,7 +228,7 @@ def test_pole_not_found_or_too_deep(tmp_path):
     assert sign.fit_failed and '3.7m' in sign.fit_note
     p.signs = [Sign('거리표', station=1110, label_station=1110, point='m표', structure='교량')]
     r = fit(p)
-    assert (r.poles, r.poles_failed, p.signs[0].pole) == (0, 0, 0.0)      # 교량은 늘이지 않는다
+    assert (r.poles, r.poles_failed, p.signs[0].pole) == (0, 0, 0.0)      # 교량은 토공 바닥 맞춤 대상이 아니다
 
 
 def test_pole_double_track_uses_deeper_side(tmp_path):
@@ -266,3 +266,82 @@ def test_export_writes_extended_pole(tmp_path, monkeypatch, fallback_font, kind)
     out = next((tmp_path / 'Object' / 'post').rglob(f'{p.signs[0].name}.csv'))
     parts = parse_csv_mesh(out.read_text(encoding='utf-8').splitlines())
     assert min(_ys(parts, POLE)) == pytest.approx(-0.7, abs=1e-3)
+
+
+# ── 교량 ─────────────────────────────────────────────────────
+# 왼쪽 턱 3.0~3.2, 오른쪽 턱 2.5~2.7 (윗면 0.03), 상판 -0.6, 거더, 상판보다 넓은 교각 코핑
+DECK = [(-3.2, -0.9), (-3.2, 0.03), (-3.0, 0.03), (-2.9, -0.6), (2.4, -0.6), (2.5, 0.03), (2.7, 0.03), (2.7, -0.9)]
+COPING = [(-4.0, -3.0), (4.0, -3.0)]
+RAIL = [(-3.14, 1.0), (-3.06, 1.0), (-3.06, 1.08), (-3.14, 1.08)]
+RAIL_POST = [(-3.13, 0.04), (-3.13, 1.2), (-3.07, 1.2), (-3.07, 0.04)]
+FLAT = [(-4.5, -0.6), (4.5, -0.6)]
+
+
+def bridge_project(tmp_path, *shapes, **settings):
+    p = make(tmp_path, *[_extrude(s) for s in shapes], **settings)
+    p.inputs.section_paths = {'교량': p.inputs.section_paths['터널']}
+    p.signs = [Sign('거리표', station=1110, label_station=1110, point='m표', structure='교량')]
+    return p
+
+
+def test_bridge_stands_on_parapet(tmp_path):
+    p = bridge_project(tmp_path, DECK, COPING, RAIL, RAIL_POST)
+    r = fit(p)
+    sign = p.signs[0]
+    assert (r.bridges, r.bridges_failed) == (1, 0)
+    assert sign.offset(p.settings.offset) == (pytest.approx(3.1), 0.0) and sign.pole == pytest.approx(-0.03)
+    p.settings.track_direction = {'main': 1, 'sub': None}
+    fit(p)
+    assert sign.fit['main'] == pytest.approx(2.6)
+    p.settings.bridge_fit = False
+    assert fit(p).bridges == 0 and sign.fit == {} and sign.pole == 0.0
+
+
+def test_bridge_without_parapet_or_typed_x(tmp_path):
+    p = bridge_project(tmp_path, FLAT, COPING)
+    sign = p.signs[0]
+    fit(p)
+    assert sign.fit == {} and not sign.fit_failed and sign.pole == pytest.approx(0.6)    # 기본 x 의 상판까지
+    p = bridge_project(tmp_path, DECK, RAIL)
+    sign = p.signs[0]
+    sign.x = 2.0
+    fit(p)
+    assert sign.offset(p.settings.offset)[0] == 2.0 and sign.pole == pytest.approx(0.6)
+    sign.x = 5.0                                              # 교량 밖
+    assert fit(p).bridges_failed == 1 and sign.fit_failed
+
+
+def test_bridge_high_barrier_needs_y(tmp_path):
+    high = [(x, 0.9 if y == 0.03 else y) for x, y in DECK]
+    p = bridge_project(tmp_path, high)
+    sign = p.signs[0]
+    assert fit(p).bridges_failed == 1 and '0.90' in sign.fit_note
+    assert sign.offset(p.settings.offset) == DEFAULT_OFFSET['교량']
+    sign.y = 0.9
+    fit(p)
+    assert sign.fit['main'] == pytest.approx(3.1) and sign.pole == 0.0
+
+
+def test_bridge_double_track(tmp_path):
+    wide = [(x + 4.3 if x > 0 else x, y) for x, y in DECK]
+    p = bridge_project(tmp_path, wide, track_mode='double', track_distance=4.3,
+                       track_direction={'main': -1, 'sub': 1}, track_index={'main': 0, 'sub': 1})
+    fit(p)
+    assert p.signs[0].fit == {'main': pytest.approx(3.1), 'sub': pytest.approx(2.6)}
+
+
+def test_bridge_skips_tunnel_section(route):  # noqa: F811
+    p = Project()
+    p.inputs.route_path = route
+    p.settings.alignment_type, p.settings.offset = '준고속철도', dict(DEFAULT_OFFSET)
+    p.signs = [Sign('거리표', station=1150, label_station=1150, point='m표', structure='교량')]
+    r = fit(p)
+    assert r.bridges_failed == 1 and p.signs[0].fit == {}
+
+
+def test_embankment_shoulder_is_not_parapet(tmp_path):
+    """노반 어깨의 좁은 조각(안쪽이 더 높음)은 턱이 아니다"""
+    from project.structures import parapet
+    p = bridge_project(tmp_path, [(-6.0, -3.0), (-4.0, -0.7), (-3.6, -0.7), (0.0, -0.6), (4.0, -0.7), (6.0, -3.0)])
+    deck = StructureSections.from_project(p).deck_at(1110, '교량')
+    assert parapet(deck, -1) is None and parapet(deck, 1) is None

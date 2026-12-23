@@ -15,6 +15,10 @@ from infrastructure.csvmesh import MeshPart, parse_csv_mesh
 
 BLOCK = 25.0
 MIN_WALL_HEIGHT = 2.0      # 이보다 낮은 덩어리(케이블·난간·공동구 등)는 터널 벽으로 보지 않는다
+MIN_DECK_WIDTH = 0.15      # 교량: 이보다 가는 덩어리(난간·방음판)는 표지판이 설 자리로 보지 않는다
+PARAPET_MAX_WIDTH = 0.8    # 교량: 가장자리 윗면이 이보다 넓으면 턱이 아니라 상판
+PARAPET_MIN_STEP = 0.1     # 교량: 턱은 바로 안쪽보다 이만큼은 솟아 있다
+DECK_LOWEST = -1.5         # 교량: 레일면에서 이보다 낮은 면(교각 코핑 등)은 상판이 아니다
 CUT_MARGIN = 0.5          # 블록 끝면과 겹치는 자리에서는 이만큼 안쪽을 자른다
 KINDS = ('wall', 'dike')
 
@@ -162,6 +166,7 @@ class StructureSections:
         self._meshes = {}
         self._cuts = {}
         self._walls = {}
+        self._decks = {}
 
     @classmethod
     def from_project(cls, project) -> 'StructureSections':
@@ -223,9 +228,16 @@ class StructureSections:
             self._walls[key] = wall_parts(self.section_at(station, structure))
         return self._walls[key]
 
+    def deck_at(self, station: float, structure: str) -> list:
+        """단면 중 교량 몸체 (deck_parts)"""
+        _, key = self._cut_key(station, structure)
+        if key not in self._decks:
+            self._decks[key] = deck_parts(self.section_at(station, structure))
+        return self._decks[key]
 
-def wall_parts(section) -> list:
-    """벽·천장으로 볼 선분만: 끝점이 이어진 덩어리 중 높이가 MIN_WALL_HEIGHT 이상인 것"""
+
+def _pieces(section) -> list[list]:
+    """끝점이 이어진 덩어리별 선분 목록"""
     parent = {}
 
     def root(p):
@@ -240,12 +252,51 @@ def wall_parts(section) -> list:
 
     for a, b, _ in section:
         parent[root(key(a))] = root(key(b))
-    lows, highs = {}, {}
-    for a, b, _ in section:
-        r = root(key(a))
-        lows[r] = min(lows.get(r, math.inf), a[1], b[1])
-        highs[r] = max(highs.get(r, -math.inf), a[1], b[1])
-    return [s for s in section if highs[r := root(key(s[0]))] - lows[r] >= MIN_WALL_HEIGHT]
+    pieces = {}
+    for segment in section:
+        pieces.setdefault(root(key(segment[0])), []).append(segment)
+    return list(pieces.values())
+
+
+def _extent(piece, axis: int) -> float:
+    values = [p[axis] for a, b, _ in piece for p in (a, b)]
+    return max(values) - min(values)
+
+
+def wall_parts(section) -> list:
+    """벽·천장으로 볼 선분만: 이어진 덩어리 중 높이가 MIN_WALL_HEIGHT 이상인 것"""
+    return [s for piece in _pieces(section) if _extent(piece, 1) >= MIN_WALL_HEIGHT for s in piece]
+
+
+def deck_parts(section) -> list:
+    """표지판이 설 수 있는 교량 몸체만: 폭이 MIN_DECK_WIDTH 보다 가는 덩어리(난간 파이프·기둥, 방음판, 케이블)는 뺀다"""
+    return [s for piece in _pieces(section) if _extent(piece, 0) >= MIN_DECK_WIDTH for s in piece]
+
+
+def parapet(deck, side: int, center: float = 0.0) -> tuple[float, float, float] | None:
+    """교량 가장자리 난간 턱의 (안쪽 거리, 바깥쪽 거리, 윗면 높이) — 거리는 선로 중심 center 기준.
+    side 쪽에서 가장 바깥의 평평한 윗면이 PARAPET_MAX_WIDTH 이하이고 바로 안쪽보다 솟아 있을 때만 턱이다
+    (넓으면 턱 없는 상판, 솟아 있지 않으면 노반 어깨이므로 None).
+    deck: deck_parts 결과. 상판보다 넓은 교각 코핑 등 DECK_LOWEST 아래의 면은 보지 않는다."""
+    edges = sorted({round((p[0] - center) * side, 4) for a, b, _ in deck for p in (a, b)} | {0.0}, reverse=True)
+    inner = outer = top = inside = None
+    for far, near in zip(edges, edges[1:]):
+        if near < 0:
+            break
+        y = floor_height(deck, center + side * (far + near) / 2, math.inf)
+        if y is None or y < DECK_LOWEST:
+            if top is not None:
+                break
+            continue
+        if top is None:
+            outer, top = far, y
+        elif abs(y - top) > 0.03:
+            inside = y
+            break
+        inner = near
+    if inside is None or inside > top - PARAPET_MIN_STEP or outer - inner > PARAPET_MAX_WIDTH:
+        return None
+    return inner, outer, top
 
 
 def wall_distance(section, side: int, y: float, center: float = 0.0) -> float | None:

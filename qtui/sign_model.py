@@ -88,7 +88,7 @@ class SignTableModel(QAbstractTableModel):
         if role == Qt.ToolTipRole and col in (Column.X, Column.Y):
             if col == self._fit_column(sign) and sign.fit_note:
                 return sign.fit_note
-            return '비우면 자동 (터널 x 는 단면의 벽, 그 밖은 구조물별 기본 오프셋)'
+            return '비우면 자동 (터널·교량 x 는 단면의 벽·난간 턱, 그 밖은 구조물별 기본 오프셋)'
         if role == Qt.TextAlignmentRole and col in (Column.STATION, Column.LABEL, Column.NO, Column.X, Column.Y):
             return int(Qt.AlignRight | Qt.AlignVCenter)
         if role == Qt.EditRole:
@@ -99,8 +99,8 @@ class SignTableModel(QAbstractTableModel):
 
     @staticmethod
     def _fit_column(sign):
-        """자동 맞춤 결과를 보이는 칸: 터널은 x(벽), 토공은 y(기둥 길이 — y 값은 그대로)"""
-        return Column.X if sign.structure == '터널' else Column.Y
+        """자동 맞춤 결과를 보이는 칸: 터널·교량은 x(벽·난간 턱), 토공은 y(기둥 길이 — y 값은 그대로)"""
+        return Column.Y if sign.structure == '토공' else Column.X
 
     def _offset(self, sign):
         defaults = self.project.settings.offset or {k: (0.0, 0.0) for k in STRUCTURES}

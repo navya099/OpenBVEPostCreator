@@ -11,13 +11,18 @@
 토공 — 판 높이(레일면 기준)는 그대로 두고 기둥을 노반까지 늘인다 (Sign.pole, 기초는 기둥 아래를 따라간다)
 - y 를 직접 넣었어도 그 높이에서 바닥까지 늘인다. 바닥이 기둥 아래보다 조금(POLE_SHORTEN 이내) 높으면 줄인다.
 - 바닥이 없거나 POLE_EXTEND_MAX 보다 깊으면 템플릿 기둥 그대로 두고 fit_failed 로 표시한다.
+
+교량 — 가장자리 난간 턱의 가운데에 세우고(x), 판 높이는 그대로 두고 기둥 아래를 턱 윗면에 맞춘다 (Sign.pole)
+- 난간 파이프·방음판 같은 가는 물체는 빼고 가장 바깥의 좁은 윗면을 턱으로 본다 (structures.parapet).
+- 턱이 없는 상판이거나 x 를 직접 넣었으면 그 x 자리의 상판 윗면에 기둥만 맞춘다.
+- 턱이 기둥 아래보다 POLE_SHORTEN 넘게 높으면(높은 방호벽 등) 맞추지 않고 ⚠ — y 를 턱 높이쯤으로 넣으면 맞춰진다.
 """
 import math
 from dataclasses import dataclass
 
 from infrastructure.csvmesh import template_mesh
 from infrastructure.mounting import POINT_HEIGHT
-from project.structures import BLOCK, StructureSections, floor_height, has_roof, wall_distance
+from project.structures import BLOCK, DECK_LOWEST, StructureSections, floor_height, has_roof, parapet, wall_distance
 
 WALL_RANGE = (2.0, 6.0)      # 벽으로 믿는 거리. 더 멀면 옆 선로 너머의 벽이거나 정거장 등 특수 단면
 NEAR_BLOCKS = 2
@@ -33,12 +38,16 @@ class FitResult:
     poles: int = 0           # 기둥을 바닥에 맞춘 토공 표지판
     poles_borrowed: int = 0
     poles_failed: int = 0    # 바닥을 찾지 못해 기둥을 그대로 둔 것
+    bridges: int = 0         # 난간 턱(없으면 상판)에 맞춘 교량 표지판
+    bridges_borrowed: int = 0
+    bridges_failed: int = 0
 
     def __str__(self):
         texts = []
         for name, done, near, failed, fallback in (
                 ('터널 벽 자동 맞춤', self.fitted, self.borrowed, self.failed, '기본 오프셋 사용'),
-                ('토공 기둥 바닥 맞춤', self.poles, self.poles_borrowed, self.poles_failed, '기둥 그대로')):
+                ('토공 기둥 바닥 맞춤', self.poles, self.poles_borrowed, self.poles_failed, '기둥 그대로'),
+                ('교량 난간 턱 맞춤', self.bridges, self.bridges_borrowed, self.bridges_failed, '기본 오프셋 사용')):
             if done or failed:
                 texts.append(f'{name} {done}개' + (f' (경계라 가까운 단면 사용 {near}개)' if near else '')
                              + (f', ⚠ {fallback} {failed}개' if failed else ''))
@@ -133,8 +142,43 @@ def fit_pole(sign, settings, sections: StructureSections) -> tuple[float | None,
     return None, f'{reason} — 기둥 길이 그대로', False
 
 
+def fit_bridge(sign, settings, sections: StructureSections) -> tuple[dict, float | None, str, bool]:
+    """(fit, 기둥을 늘일 길이, 설명, 가까운 단면을 썼는지). 맞추지 못하면 길이 None"""
+    offset = settings.offset or {sign.structure: (0.0, 0.0)}
+    y = sign.offset(offset)[1]
+    sides = track_sides(settings)
+
+    def result(fit, tops, where, station):
+        if max(tops) > y + POLE_SHORTEN:
+            return {}, None, f'{where} 윗면이 y {max(tops):.2f} 로 기둥 아래보다 높음 — 기본 오프셋 사용', False
+        length = round(y - min(tops), 3)        # 복선은 오브젝트를 같이 쓰므로 낮은 쪽에 맞춘다
+        if length > POLE_EXTEND_MAX:
+            return {}, None, f'{where} 윗면이 {length:g}m 아래로 한계({POLE_EXTEND_MAX:g}m)를 넘음', False
+        change = f', 기둥 {abs(length):g}m {"늘임" if length > 0 else "줄임"}' if length else ''
+        near = '' if station == sign.station else f' (이 자리에 교량 단면이 없어 측점 {station:g} 의 단면 사용)'
+        return fit, length, f'{where}에 자동 맞춤{change}{near}', bool(near)
+
+    if sign.x is None:
+        for station in _nearby(sign.station):
+            if has_roof(sections.section_at(station, sign.structure)):
+                continue
+            deck = sections.deck_at(station, sign.structure)
+            curbs = {t: parapet(deck, side, center) for t, (side, center) in sides.items()}
+            if all(c and WALL_RANGE[0] <= (c[0] + c[1]) / 2 <= WALL_RANGE[1] for c in curbs.values()):
+                fit = {t: round((inner + outer) / 2, 3) for t, (inner, outer, _) in curbs.items()}
+                return result(fit, [c[2] for c in curbs.values()], '교량 난간 턱', station)
+    # 턱이 없거나 x 를 직접 넣었다: 지금 x 자리의 상판
+    if not has_roof(sections.section_at(sign.station, sign.structure)):
+        deck = sections.deck_at(sign.station, sign.structure)
+        tops = [floor_height(deck, center + side * sign.offset(offset, t)[0], math.inf)
+                for t, (side, center) in sides.items()]
+        if all(t is not None and t >= DECK_LOWEST for t in tops):
+            return result({}, tops, '교량 상판', sign.station)
+    return {}, None, '교량 난간 턱을 찾지 못함 — 기본 오프셋 사용', False
+
+
 def fit_signs(project, sections: StructureSections) -> FitResult:
-    """프로젝트 전체의 터널 표지판(x)과 토공 표지판(기둥)을 다시 맞춘다"""
+    """프로젝트 전체의 터널(x)·토공(기둥)·교량(x, 기둥) 표지판을 다시 맞춘다"""
     result, settings = FitResult(), project.settings
     for sign in project.signs:
         sign.fit, sign.pole, sign.fit_note, sign.fit_failed = {}, 0.0, '', False
@@ -154,4 +198,12 @@ def fit_signs(project, sections: StructureSections) -> FitResult:
             result.poles += length is not None
             result.poles_borrowed += borrowed
             result.poles_failed += sign.fit_failed
+        elif sign.structure == '교량' and settings.bridge_fit \
+                and template_mesh(sign.kind, settings.alignment_type, sign.template):
+            sign.fit, length, sign.fit_note, borrowed = fit_bridge(sign, settings, sections)
+            sign.fit_failed = length is None
+            sign.pole = length or 0.0
+            result.bridges += length is not None
+            result.bridges_borrowed += borrowed
+            result.bridges_failed += sign.fit_failed
     return result

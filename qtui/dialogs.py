@@ -85,6 +85,10 @@ class SettingsDialog(QDialog):
         self.pole_fit.setToolTip('입력 패널에서 노선 파일이나 토공 단면을 골랐을 때만. 바닥을 찾지 못한 표지판은 기둥을 그대로 두고 표에 ⚠ 로 보인다.')
         self.pole_fit.setChecked(s.pole_fit)
         grid.addWidget(self.pole_fit, len(STRUCTURES) + 3, 0, 1, 3)
+        self.bridge_fit = QCheckBox('교량 표지판을 구조물 단면의 난간 턱 가운데에 자동으로 맞춤')
+        self.bridge_fit.setToolTip('입력 패널에서 노선 파일이나 교량 단면을 골랐을 때만. x 를 직접 넣은 표지판은 기둥 길이만 맞춘다.')
+        self.bridge_fit.setChecked(s.bridge_fit)
+        grid.addWidget(self.bridge_fit, len(STRUCTURES) + 4, 0, 1, 3)
         layout.addWidget(offset_group)
 
         # 선로
@@ -176,6 +180,7 @@ class SettingsDialog(QDialog):
         s.alignment_type = self.alignment_type.currentText()
         s.target_directory = self.target.text().strip()
         s.offset = {k: (x.value(), y.value()) for k, (x, y) in self.offset_boxes.items()}
+        s.bridge_fit = self.bridge_fit.isChecked()
         s.pole_fit = self.pole_fit.isChecked()
         s.tunnel_fit = self.tunnel_fit.isChecked()
         double = self.mode_double.isChecked()

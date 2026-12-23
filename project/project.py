@@ -50,6 +50,7 @@ class ProjectSettings:
     brokenchain: float = 0.0
     target_directory: str = ''
     start_index: dict = field(default_factory=lambda: dict(DEFAULT_START_INDEX))
+    bridge_fit: bool = True                # 교량 표지판을 구조물 단면의 난간 턱에 맞춤 (단면을 지정했을 때만)
     pole_fit: bool = True                  # 토공 표지판 기둥을 구조물 단면의 바닥까지 늘임 (단면을 지정했을 때만)
     tunnel_fit: bool = True                # 터널 표지판 x 를 구조물 단면의 벽에 맞춤 (단면을 지정했을 때만)
 

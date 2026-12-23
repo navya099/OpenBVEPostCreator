@@ -87,7 +87,7 @@ class ProjectService:
         return signs
 
     def fit(self):
-        """터널 표지판 x 를 벽에, 토공 표지판 기둥을 바닥에 맞춘다 (단면을 지정하지 않았으면 기본 오프셋 그대로)"""
+        """터널 표지판 x 를 벽에, 토공 표지판 기둥을 바닥에, 교량 표지판을 난간 턱에 맞춘다 (단면을 지정하지 않았으면 기본 오프셋 그대로)"""
         return fit_signs(self.project, StructureSections.from_project(self.project))
 
     def index_ranges(self) -> dict:

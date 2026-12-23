@@ -122,7 +122,7 @@ class MainWindow(QMainWindow):
         self.delete_action.setShortcutContext(Qt.WidgetWithChildrenShortcut)
         self.table.addAction(self.delete_action)
         self.reset_action = self._action(sign_menu, '선택 x·y 자동으로', self.on_reset_offset, None,
-                                         '표지판별 x·y 를 지우고 자동 값(터널 벽 맞춤, 구조물별 기본 오프셋)을 쓴다')
+                                         '표지판별 x·y 를 지우고 자동 값(단면 맞춤, 구조물별 기본 오프셋)을 쓴다')
         self.table.set_context_actions([self.add_action, self.delete_action, self.reset_action])
 
         export_menu = bar.addMenu('내보내기(&E)')
@@ -149,7 +149,7 @@ class MainWindow(QMainWindow):
         self.log_view.appendPlainText(str(message))
 
     def refit(self):
-        """터널 표지판 x·토공 표지판 기둥을 단면에 다시 맞춘다"""
+        """표지판을 구조물 단면에 다시 맞춘다"""
         data = self.viewports.data
         data.load(self.project)
         self.fit_result = fit_signs(self.project, data.sections)
