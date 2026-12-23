@@ -71,6 +71,36 @@ def test_sections_and_clearance(route, tmp_path):
     assert s.missing_at(1360) == ['없는것.csv']
 
 
+def test_sub_track_rail_objects(tmp_path):
+    """복선 노반을 레일 0 왼쪽·레일 1 오른쪽으로 나눠 깐 노선: 부본선 레일의 오브젝트도 중심 간격만큼 옮겨 읽는다"""
+    from project.project import Project
+    objects = tmp_path / 'Object'
+    objects.mkdir()
+    (objects / 'L.csv').write_text(_extrude([(-6.0, -3.0), (-4.0, -0.7), (2.15, -0.7)]), encoding='utf-8')
+    (objects / 'R.csv').write_text(_extrude([(-2.15, -0.7), (4.0, -0.9), (6.0, -3.0)]), encoding='utf-8')
+    route = tmp_path / 'route.csv'
+    route.write_text('.dikeL(10) L.csv\n.dikeR(10) R.csv\n.dikeR(11) 없음.csv\n'
+                     '0,.dike 0;-1;10;,.dike 1;1;10;\n100,.dike 1;1;11\n200,.dikeend 1;', encoding='utf-8')
+    p = Project()
+    p.inputs.route_path = str(route)
+    single = StructureSections.from_project(p)
+    assert [os.path.basename(n) for n in single.paths_at(50, '토공')] == ['L.csv'] and single.missing_at(100) == []
+
+    p.settings.track_mode, p.settings.track_distance = 'double', 4.3
+    p.settings.track_direction, p.settings.track_index = {'main': -1, 'sub': 1}, {'main': 0, 'sub': 1}
+    s = StructureSections.from_project(p)
+    assert [os.path.basename(n) for n in s.paths_at(50, '토공')] == ['L.csv', 'R.csv']
+    section = s.section_at(50, '토공')
+    assert floor_height(section, -3.3, 0.3) == pytest.approx(-0.7)
+    assert floor_height(section, 4.3 + 4.0, 0.3) == pytest.approx(-0.9)
+    assert s.missing_at(100) == ['없음.csv'] and s.missing_at(200) == []
+    assert floor_height(s.section_at(200, '토공'), 4.3 + 4.0, 0.3) is None
+
+    p.settings.track_direction = {'main': 1, 'sub': -1}          # 부본선이 왼쪽이면 -4.3 에
+    assert floor_height(StructureSections.from_project(p).section_at(50, '토공'), -4.3 + 4.0, 0.3) is not None
+    assert StructureSections.from_project(p).tracks == [(0, 0.0), (1, -4.3)]
+
+
 def test_fallback_to_section_paths(route, tmp_path):
     natm = str(tmp_path / 'Railway' / 'Object' / '터널' / 'natm.csv')
     s = StructureSections('', {'터널': natm})

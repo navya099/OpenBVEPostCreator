@@ -26,7 +26,8 @@ from dataclasses import dataclass
 from infrastructure.csvmesh import template_mesh
 from infrastructure.mounting import POINT_HEIGHT
 from infrastructure.parametric import POLE_TEXTURE
-from project.structures import BLOCK, DECK_LOWEST, StructureSections, floor_height, has_roof, ledge, parapet, railing, wall_distance
+from project.structures import BLOCK, DECK_LOWEST, StructureSections, floor_height, has_roof, ledge, parapet, \
+    railing, track_sides, wall_distance
 
 WALL_RANGE = (2.0, 6.0)      # 벽으로 믿는 거리. 더 멀면 옆 선로 너머의 벽이거나 정거장 등 특수 단면
 NEAR_BLOCKS = 2
@@ -86,16 +87,6 @@ def fit_distance(walls, side: int, profile, y: float = 0.0, center: float = 0.0)
     return min(limits)
 
 
-def track_sides(settings) -> dict:
-    """{선로: (설치 방향, 본선 기준 선로 중심 x)}"""
-    direction = settings.track_direction or {}
-    sides = {'main': (direction.get('main') or -1, 0.0)}
-    if settings.track_mode == 'double':
-        side = direction.get('sub') or -sides['main'][0]
-        sides['sub'] = (side, side * settings.track_distance)
-    return sides
-
-
 def _nearby(station: float):
     """그 측점, 다음으로 가까운 앞뒤 블록의 측점"""
     start = math.floor(station / BLOCK + 1e-9) * BLOCK
@@ -126,17 +117,24 @@ def fit_sign(sign, settings, sections: StructureSections) -> tuple[dict, str, bo
     return {}, f'{reason} — 기본 오프셋 사용', False
 
 
+def _is_bridge(deck, sides) -> bool:
+    return any(parapet(deck, side, center) for side, center in sides.values())
+
+
 def fit_pole(sign, settings, sections: StructureSections) -> tuple[float | None, str, bool]:
     """(기둥을 늘일 길이, 설명, 가까운 단면을 썼는지). 바닥을 못 찾으면 길이 None"""
     offset = settings.offset or {sign.structure: (0.0, 0.0)}
     y = sign.offset(offset)[1]
+    sides = track_sides(settings)
     reason = '토공 바닥을 찾지 못함'
     for station in _nearby(sign.station):
         section = sections.section_at(station, sign.structure)
         if not section or has_roof(section):
             continue
+        if station != sign.station and _is_bridge(sections.deck_at(station, sign.structure), sides):
+            continue                            # 옆 블록의 교량 턱·상판을 토공 바닥으로 보지 않는다
         floors = [floor_height(section, center + side * sign.offset(offset, track)[0], y + POLE_SHORTEN)
-                  for track, (side, center) in track_sides(settings).items()]
+                  for track, (side, center) in sides.items()]
         if any(f is None for f in floors):
             continue
         length = round(y - min(floors), 3)      # 복선은 오브젝트를 같이 쓰므로 깊은 쪽에 맞춘다 (다른 쪽은 묻힌다)

@@ -70,9 +70,11 @@ class ViewData:
                 return path, os.path.getmtime(path)
             except OSError:
                 return path, None
-        inp = project.inputs
-        return (stamp(inp.alignment_path), stamp(inp.structure_excel_path), inp.structure_station_offset,
-                stamp(inp.route_path), project.settings.target_directory,
+        inp, st = project.inputs, project.settings
+        double = st.track_mode == 'double'         # 복선은 부본선 레일의 구조물을 중심 간격만큼 옮겨 읽는다
+        track = double and ((st.track_index or {}).get('sub'), track_sides(st)['sub'][1])
+        return (track, stamp(inp.alignment_path), stamp(inp.structure_excel_path), inp.structure_station_offset,
+                stamp(inp.route_path), st.target_directory,
                 tuple((k, stamp(v)) for k, v in sorted(inp.section_paths.items())))
 
 

@@ -342,6 +342,24 @@ def test_bridge_skips_tunnel_section(route):  # noqa: F811
     assert r.bridges_failed == 1 and p.signs[0].fit == {}
 
 
+def test_ground_pole_does_not_borrow_bridge(tmp_path):
+    """자기 자리에 토공 단면이 없을 때 옆 블록의 교량 턱을 바닥으로 보지 않는다"""
+    (tmp_path / 'Object').mkdir()
+    (tmp_path / 'Object' / 'b.csv').write_text(_extrude([(-4.0, 0.03), (-3.2, 0.03), (-3.1, -0.6), (3.1, -0.6),
+                                                         (3.2, 0.03), (4.0, 0.03)]), encoding='utf-8')
+    (tmp_path / 'Object' / 'g.csv').write_text(_extrude(GROUND), encoding='utf-8')
+    path = tmp_path / 'route.csv'
+    text = '.WallL(1) b.csv\n.DikeL(1) g.csv\n1000,.wall 0;-1;1\n1100,.wallend 0'
+    path.write_text(text, encoding='utf-8')
+    p = Project()
+    p.inputs.route_path = str(path)
+    p.settings.alignment_type, p.settings.offset = '준고속철도', dict(DEFAULT_OFFSET)
+    p.signs = [Sign('거리표', station=1110, label_station=1110, point='km표')]
+    assert fit(p).poles_failed == 1 and p.signs[0].pole == 0.0
+    path.write_text(text + '\n1125,.dike 0;-1;1', encoding='utf-8')          # 반대쪽 옆 블록의 토공을 쓴다
+    assert fit(p).poles_borrowed == 1 and p.signs[0].pole == pytest.approx(0.7)
+
+
 def test_embankment_shoulder_is_not_parapet(tmp_path):
     """노반 어깨의 좁은 조각(안쪽이 더 높음)은 턱이 아니다"""
     from project.structures import parapet

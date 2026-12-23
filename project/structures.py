@@ -1,6 +1,8 @@
 """구조물 단면: 노선 파일(route.csv)이 세우는 노반·교량·터널 오브젝트를 측점으로 찾아 메시·단면을 준다 (Qt 없음)
 
-- route.csv 의 $Include(파일:측점보정) 를 따라가 .WallL/R·.DikeL/R 정의와 레일 0 의 .wall/.dike 구간을 모은다.
+- route.csv 의 $Include(파일:측점보정) 를 따라가 .WallL/R·.DikeL/R 정의와 레일별 .wall/.dike 구간을 모은다.
+  쓰는 것은 본선(레일 0)과, 복선이면 부본선 레일의 것 — 복선 노반은 .dike 0;-1;… 과 .dike 1;1;… 로 나눠 깔기도 한다.
+  부본선 레일의 오브젝트는 설정한 선로 중심 간격만큼 옮겨 놓는다.
   .wall·.dike 는 25m 블록마다 놓이고 블록 시작이 오브젝트 원점이다 (중간 측점의 명령은 그 블록 시작부터).
 - 노선 파일이 없거나 오브젝트를 못 찾으면 구조물 종류별로 지정한 CSV 를 쓴다.
 단면은 메시를 z = 측점 - 블록 시작 에서 자른 선분 [((x, y), (x, y), 텍스처)] — 선로 좌표 (오른쪽 +x, 레일면 0).
@@ -9,7 +11,7 @@ import math
 import os
 import re
 from bisect import bisect_right
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from infrastructure.csvmesh import MeshPart, parse_csv_mesh
 
@@ -60,9 +62,9 @@ def find_object_root(route_path: str, target_directory: str = '') -> str:
 
 @dataclass
 class RouteStructures:
-    """노선 파일에서 읽은 레일 0 의 구조물 배치"""
+    """노선 파일에서 읽은 구조물 배치"""
     objects: dict = field(default_factory=dict)      # (wall|dike, l|r, 번호) → Object 폴더 기준 경로
-    events: list = field(default_factory=list)       # (블록 번호, 종류, (방향, 번호) | None=끝)
+    events: list = field(default_factory=list)       # 레일 0 의 (블록 번호, 종류, (방향, 번호) | None=끝)
     missing: list = field(default_factory=list)      # 못 찾은 $Include 파일
 
     @classmethod
@@ -71,11 +73,14 @@ class RouteStructures:
         raw = []
         out._read(os.path.abspath(route_path), 0.0, [0.0], raw, ())
         raw.sort(key=lambda e: e[0])                 # 측점 순 (같은 측점은 파일에 나온 순서)
-        out.events = [(math.floor(station / BLOCK + 1e-9), kind, value) for station, kind, value in raw]
-        out._timeline = {}
-        for kind in KINDS:
-            events = [(block, value) for block, k, value in out.events if k == kind]
-            out._timeline[kind] = ([b for b, _ in events], [v for _, v in events])
+        out._timeline = {}                           # (레일, 종류) → (블록 번호들, 값들)
+        for station, rail, kind, value in raw:
+            block = math.floor(station / BLOCK + 1e-9)
+            if rail == 0:
+                out.events.append((block, kind, value))
+            blocks, values = out._timeline.setdefault((rail, kind), ([], []))
+            blocks.append(block)
+            values.append(value)
         return out
 
     def _read(self, path, offset, position, raw, stack):
@@ -117,15 +122,14 @@ class RouteStructures:
         except ValueError:
             return
         args += [0] * (3 - len(args))
-        if args[0] == 0:                             # 본선(레일 0)만
-            raw.append((station, m[1].lower(), None if m[2] else (args[1], args[2])))
+        raw.append((station, args[0], m[1].lower(), None if m[2] else (args[1], args[2])))
 
-    def paths_at(self, station: float) -> list[str]:
-        """그 측점의 블록에 놓이는 오브젝트 (Object 폴더 기준 경로, null 오브젝트 제외)"""
+    def paths_at(self, station: float, rail: int = 0) -> list[str]:
+        """그 측점의 블록에서 rail 에 놓이는 오브젝트 (Object 폴더 기준 경로, null 오브젝트 제외)"""
         block = math.floor(station / BLOCK + 1e-9)
         out = []
         for kind in KINDS:
-            blocks, values = self._timeline[kind]
+            blocks, values = self._timeline.get((rail, kind), ((), ()))
             i = bisect_right(blocks, block) - 1
             if i < 0 or values[i] is None:
                 continue
@@ -155,14 +159,27 @@ def cut_mesh(parts: list[MeshPart], z: float) -> list:
     return out
 
 
+def track_sides(settings) -> dict:
+    """{선로: (설치 방향, 본선 기준 선로 중심 x)}"""
+    direction = settings.track_direction or {}
+    sides = {'main': (direction.get('main') or -1, 0.0)}
+    if settings.track_mode == 'double':
+        side = direction.get('sub') or -sides['main'][0]
+        sides['sub'] = (side, side * settings.track_distance)
+    return sides
+
+
 class StructureSections:
     """프로젝트의 구조물 오브젝트 — 노선 파일 우선, 없으면 종류별 지정 CSV"""
 
-    def __init__(self, route_path: str = '', section_paths: dict | None = None, target_directory: str = ''):
+    def __init__(self, route_path: str = '', section_paths: dict | None = None, target_directory: str = '',
+                 sub_track: tuple[int, float] | None = None):
+        """sub_track: 복선 부본선의 (레일 번호, 본선 기준 선로 중심 x)"""
         self.section_paths = section_paths or {}
         self.route = RouteStructures.load(route_path) if route_path else None
         self.object_root = find_object_root(route_path, target_directory) if route_path else ''
         self.requested = bool(route_path or any(self.section_paths.values()))   # 단면을 쓰겠다고 지정했는지
+        self.tracks = [(0, 0.0)] + ([sub_track] if sub_track and sub_track[0] else [])
         self._meshes = {}
         self._cuts = {}
         self._walls = {}
@@ -171,9 +188,12 @@ class StructureSections:
     @classmethod
     def from_project(cls, project) -> 'StructureSections':
         """프로젝트 입력으로 만든다. 노선 파일을 읽지 못하면 종류별 지정 CSV 만 쓴다 (requested 는 유지)"""
-        inputs = project.inputs
+        inputs, settings = project.inputs, project.settings
+        sub_track = None
+        if settings.track_mode == 'double' and (settings.track_index or {}).get('sub'):
+            sub_track = settings.track_index['sub'], track_sides(settings)['sub'][1]
         try:
-            sections = cls(inputs.route_path, dict(inputs.section_paths), project.settings.target_directory)
+            sections = cls(inputs.route_path, dict(inputs.section_paths), settings.target_directory, sub_track)
             if not (sections.route and sections.route.missing and not sections.route.objects):
                 return sections
         except Exception:
@@ -190,25 +210,33 @@ class StructureSections:
                 self._meshes[path] = []
         return self._meshes[path]
 
-    def paths_at(self, station: float, structure: str) -> list[str]:
-        """쓸 오브젝트 파일 (있는 것만)"""
+    def _full(self, path):
+        return os.path.join(self.object_root, _native(path))
+
+    def _placed(self, station: float, structure: str) -> list[tuple[str, float]]:
+        """쓸 오브젝트 (파일, 놓이는 레일의 x) — 읽을 수 있는 것만"""
         if self.route and self.object_root:
-            found = [os.path.join(self.object_root, _native(p)) for p in self.route.paths_at(station)]
-            found = [p for p in found if self._mesh(p)]
+            found = [(self._full(p), x) for rail, x in self.tracks for p in self.route.paths_at(station, rail)]
+            found = [(p, x) for p, x in found if self._mesh(p)]
             if found:
                 return found
         path = self.section_paths.get(structure)
-        return [path] if path and self._mesh(path) else []
+        return [(path, 0.0)] if path and self._mesh(path) else []
+
+    def paths_at(self, station: float, structure: str) -> list[str]:
+        """쓸 오브젝트 파일 (있는 것만)"""
+        return list(dict.fromkeys(p for p, _ in self._placed(station, structure)))
 
     def missing_at(self, station: float) -> list[str]:
         """노선 파일에는 있는데 읽지 못한 오브젝트 이름"""
         if not self.route:
             return []
-        return [p for p in self.route.paths_at(station)
-                if not self.object_root or not self._mesh(os.path.join(self.object_root, _native(p)))]
+        names = dict.fromkeys(p for rail, _ in self.tracks for p in self.route.paths_at(station, rail))
+        return [p for p in names if not self.object_root or not self._mesh(self._full(p))]
 
     def parts_at(self, station: float, structure: str) -> list[MeshPart]:
-        return [part for path in self.paths_at(station, structure) for part in self._mesh(path)]
+        return [part if not x else replace(part, vertices=[(v[0] + x, *v[1:]) for v in part.vertices])
+                for path, x in self._placed(station, structure) for part in self._mesh(path)]
 
     def section_at(self, station: float, structure: str) -> list:
         z, key = self._cut_key(station, structure)
@@ -219,7 +247,7 @@ class StructureSections:
     def _cut_key(self, station, structure):
         z = station - math.floor(station / BLOCK + 1e-9) * BLOCK
         z = min(max(z, CUT_MARGIN), BLOCK - CUT_MARGIN)
-        return z, (tuple(self.paths_at(station, structure)), round(z, 3))
+        return z, (tuple(self._placed(station, structure)), round(z, 3))
 
     def walls_at(self, station: float, structure: str) -> list:
         """단면 중 벽·천장으로 볼 선분 (wall_parts)"""
