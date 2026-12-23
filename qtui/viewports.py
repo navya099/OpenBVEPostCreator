@@ -595,11 +595,15 @@ class View3D(QWidget):
             (fx, fy), (rx, ry) = f.forward, f.right
             mid = station + BLOCK / 2
             structure = next((k for k, spans in self.data.spans.items() for s, e in spans if s <= mid <= e), '토공')
-            for part in self.data.sections.scene_parts(station, structure):
+            parts = self.data.sections.scene_parts(station, structure)
+            platform = len(parts) - len(self.data.sections.platform_parts(station))
+            for n, part in enumerate(parts):
                 v = np.array(part.vertices, dtype=float)
                 verts.append(np.column_stack([f.x + rx * v[:, 0] + fx * v[:, 2], f.y + ry * v[:, 0] + fy * v[:, 2],
                                               f.z + v[:, 1]]) - o)
                 color = (0.42, 0.62, 0.3, 0.45) if 'grass' in part.texture.lower() else (0.5, 0.56, 0.6, 0.22)
+                if n >= platform:              # 승강장은 노반에 묻혀 보이지 않게 진하게
+                    color = (0.78, 0.74, 0.62, 0.8)
                 for tri in part.triangles():
                     faces.append([base + i for i in tri])
                     colors.append(color)

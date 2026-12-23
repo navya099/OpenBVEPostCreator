@@ -390,6 +390,10 @@ class StructureSections:
             return []
         return [(self._full(f[0]), *f[1:]) for f in self._forms(station) if self._mesh(self._full(f[0]))]
 
+    def platform_parts(self, station: float) -> list[MeshPart]:
+        """승강장 메시 (scene_parts 의 맨 뒤에도 들어 있다)"""
+        return self._place_parts(self._read_forms(station))
+
     def platform_at(self, station: float, x: float) -> float | None:
         """x 자리의 승강장 바닥 높이. 승강장이 아니면 None"""
         forms = self._read_forms(station)
