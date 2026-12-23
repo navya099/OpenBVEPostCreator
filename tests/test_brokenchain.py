@@ -136,7 +136,7 @@ def test_curve_sign_position_design_text_operational(tmp_path):
 
     seen, texts, positions = [], [], []
     proc = CurveProcessor(str(tmp_path), str(tmp_path), 'x/Object/c', '일반철도', OFFSET, 1, lambda m: None)
-    proc.processor.process = lambda ip, design_type, sign_type, text, *a: texts.append(text)
+    proc.processor.process = lambda ip, design_type, sign_type, text, *a, **k: texts.append(text)
     proc.factory.create = lambda ip, sign, *a: positions.append(sign.station)
 
     ip = IPdata(IPNO=1, curvetype='원곡선', radius=800, BC_STA=123500, EC_STA=123700)

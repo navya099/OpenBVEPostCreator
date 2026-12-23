@@ -99,14 +99,15 @@ def parse_csv_mesh(lines: list[str]) -> list[MeshPart]:
 _cache: dict = {}
 
 
-def template_mesh(kind: str, alignment_type: str, template: str) -> list[MeshPart]:
-    """표지판 템플릿 메시 (조립식이면 조립 결과). 없으면 빈 목록. 결과는 캐시한다."""
-    key = (kind, alignment_type, template)
+def template_mesh(kind: str, alignment_type: str, template: str, pole: float = 0.0) -> list[MeshPart]:
+    """표지판 템플릿 메시 (조립식이면 조립 결과). 없으면 빈 목록. 결과는 캐시한다.
+    pole: 기둥을 아래로 늘이는 길이"""
+    key = (kind, alignment_type, template, pole)
     if key not in _cache:
         from infrastructure.csvmanager import CSVManager
         source = os.path.join(SOURCE_ROOTS[kind], alignment_type)
         try:
-            lines = CSVManager.template_lines(source, template)
+            lines = CSVManager.template_lines(source, template, pole)
         except (OSError, KeyError, ValueError):
             lines = []
         _cache[key] = parse_csv_mesh(lines)

@@ -322,7 +322,16 @@ class SectionView(_PlotView):
         self.setLabel('left', '레일면 기준 높이 y (m)')
         self.info = QLabel(self)
         self.info.setStyleSheet('background: rgba(255,255,255,210); color: #222; padding: 4px;')
-        self.info.move(70, 8)
+        self.info_right = False
+        self._place_info()
+
+    def _place_info(self):
+        self.info.move(max(70, self.width() - self.info.width() - 12) if self.info_right else 70, 8)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if hasattr(self, 'info_right'):       # 만드는 중에도 불린다
+            self._place_info()
 
     def rebuild(self, project, data: ViewData):
         self.project, self.data = project, data
@@ -359,7 +368,7 @@ class SectionView(_PlotView):
             for side in (-1, 1):
                 self._add_static(pg.ScatterPlotItem([c + side * GAUGE / 2], [0.0], symbol='s', size=7,
                                                     brush=pg.mkBrush('#424242'), pen=None))
-        parts = template_mesh(sign.kind, settings.alignment_type, sign.template) if settings.alignment_type else []
+        parts = template_mesh(sign.kind, settings.alignment_type, sign.template, sign.pole) if settings.alignment_type else []
         lines = []
         walls = self.data.sections.walls_at(sign.station, sign.structure) if section else []
         for pl in placements:
@@ -388,6 +397,8 @@ class SectionView(_PlotView):
             lines.append('⚠ 단면 오브젝트를 읽지 못함: ' + ', '.join(missing))
         self.info.setText('\n'.join([header] + lines) + default)
         self.info.adjustSize()
+        self.info_right = placements[0].x < 0 and len(placements) == 1      # 표지판을 가리지 않게 반대쪽에
+        self._place_info()
         self.info.show()
         if section:       # 비탈·교각까지 다 보이면 표지판이 너무 작아진다
             tops = [y for a, b, _ in section for x, y in (a, b) if abs(x) <= span and y <= 9]
@@ -422,10 +433,10 @@ def _clearance(section, walls, sign, placement, alignment_type, center=0.0) -> s
         gap = touch - abs(placement.x)
         state = '벽에 맞음' if abs(gap) < 0.05 else f'벽에서 {gap:.2f}m 떨어짐' if gap > 0 else f'⚠ 벽 속 {-gap:.2f}m'
         return f' · 높이 {y:.2f}m 벽 x {side * wall:.2f} ({state})'
-    floor = floor_height(section, center + placement.x, placement.y + 0.3)
+    floor = floor_height(section, center + placement.x, placement.y - sign.pole + 0.3)
     if floor is None:
         return ' · ⚠ 아래에 바닥이 없음'
-    gap = placement.y - floor
+    gap = placement.y - sign.pole - floor
     state = '바닥에 맞음' if abs(gap) < 0.05 else f'⚠ 바닥에서 {gap:.2f}m 떠 있음' if gap > 0 else f'바닥에 {-gap:.2f}m 묻힘'
     return f' · 바닥 y {floor:.2f} ({state})'
 
@@ -515,7 +526,7 @@ class View3D(QWidget):
         for sign in self.project.signs:
             if not lo <= sign.station <= hi or not settings.alignment_type:
                 continue
-            parts = template_mesh(sign.kind, settings.alignment_type, sign.template)
+            parts = template_mesh(sign.kind, settings.alignment_type, sign.template, sign.pole)
             highlight = sel is not None and sign.id == sel.id
             for pl in g.placements(sign, settings):
                 for part in parts:

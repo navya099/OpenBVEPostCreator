@@ -259,6 +259,12 @@ def wall_distance(section, side: int, y: float, center: float = 0.0) -> float | 
     return min(xs) if xs else None
 
 
+
+def has_roof(section) -> bool:
+    """선로 위가 덮인 단면(터널)인지 — 구간 경계에서 토공 자리에 놓인 터널 단면을 가려낸다"""
+    return any(min(a[0], b[0]) <= 0.0 <= max(a[0], b[0]) and max(a[1], b[1]) > 3.0 for a, b, _ in section)
+
+
 def floor_height(section, x: float, below: float) -> float | None:
     """x 자리에서 below 이하로 가장 높은 면의 높이 (표지판 기둥이 설 바닥)"""
     ys = []

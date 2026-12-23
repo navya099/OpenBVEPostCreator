@@ -81,6 +81,10 @@ class SettingsDialog(QDialog):
                                    '벽을 찾지 못한 표지판은 위의 기본 오프셋을 쓰고 표에 ⚠ 로 보인다.')
         self.tunnel_fit.setChecked(s.tunnel_fit)
         grid.addWidget(self.tunnel_fit, len(STRUCTURES) + 2, 0, 1, 3)
+        self.pole_fit = QCheckBox('토공 표지판 기둥을 구조물 단면의 바닥까지 늘임 (판 높이는 그대로)')
+        self.pole_fit.setToolTip('입력 패널에서 노선 파일이나 토공 단면을 골랐을 때만. 바닥을 찾지 못한 표지판은 기둥을 그대로 두고 표에 ⚠ 로 보인다.')
+        self.pole_fit.setChecked(s.pole_fit)
+        grid.addWidget(self.pole_fit, len(STRUCTURES) + 3, 0, 1, 3)
         layout.addWidget(offset_group)
 
         # 선로
@@ -172,6 +176,7 @@ class SettingsDialog(QDialog):
         s.alignment_type = self.alignment_type.currentText()
         s.target_directory = self.target.text().strip()
         s.offset = {k: (x.value(), y.value()) for k, (x, y) in self.offset_boxes.items()}
+        s.pole_fit = self.pole_fit.isChecked()
         s.tunnel_fit = self.tunnel_fit.isChecked()
         double = self.mode_double.isChecked()
         s.track_mode = 'double' if double else 'single'

@@ -60,6 +60,6 @@ class CurveProcessor:
         for object_index, sign in enumerate(signs, self.start_idx):
             ip, speed = sign.params['ip'], sign.params['speed']
             self.processor.process(ip, sign.design_point, sign.point, format_station_km(sign.label_station),
-                                   sign.name, sign.template, sign.structure, speed)
+                                   sign.name, sign.template, sign.structure, speed, pole=sign.pole)
             objects.append(self.factory.create(ip, sign, object_index, object_folder))
         return objects

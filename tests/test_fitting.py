@@ -160,3 +160,109 @@ def test_window_fits_and_keeps_typed_x(route, request, tmp_path):  # noqa: F811
     assert w.model.data(cell(0)) == '2.8'
     w.model.setData(w.model.index(0, Column.STRUCTURE), '토공')            # 구조물을 바꾸면 맞춤도 풀린다
     assert w.model.data(cell(0)) == '3.3'
+
+
+# ── 토공 기둥 ────────────────────────────────────────────────
+GROUND = [(-6.0, -3.0), (-4.0, -0.7), (4.0, -0.7), (6.0, -3.0)]
+POLE = 'Metal_Corrogated_Shiny.jpg'
+
+
+def ground_project(tmp_path, points=GROUND, **settings):
+    p = make(tmp_path, _extrude(points, 'grass.jpg'), **settings)
+    p.inputs.section_paths = {'토공': p.inputs.section_paths['터널']}
+    p.signs = [Sign('거리표', station=1110, label_station=1110, point='km표')]
+    return p
+
+
+def _ys(parts, texture):
+    return [v[1] for part in parts if part.texture == texture for v in part.vertices]
+
+
+@pytest.mark.parametrize('alignment', ['도시철도', '일반철도', '준고속철도', '고속철도'])
+@pytest.mark.parametrize('kind,point', [('거리표', 'km표'), ('거리표', 'm표'), ('곡선표', 'SP'), ('곡선표', 'PC'),
+                                        ('기울기표', 'BVC'), ('기울기표', 'VIP')])
+def test_pole_extends_only_pole_and_base(alignment, kind, point):
+    """판은 그대로, 기둥 아래 끝과 기초만 내려간다 (모든 토공 템플릿)"""
+    from infrastructure.csvmesh import template_mesh
+    before = template_mesh(kind, alignment, f'{point}_토공용')
+    after = template_mesh(kind, alignment, f'{point}_토공용', 0.7)
+    assert len(before) == len(after)
+    if not before:                                            # 의도적으로 빈 템플릿
+        return
+    assert min(_ys(after, POLE)) == pytest.approx(min(_ys(before, POLE)) - 0.7, abs=1e-4)
+    assert max(_ys(after, POLE)) == pytest.approx(max(_ys(before, POLE)), abs=1e-4)
+    for a, b in zip(before[2:], after[2:]):                    # 기둥(옆면·끝면) 다음: 기초·판
+        shift = {round(v[1] - w[1], 3) for v, w in zip(a.vertices, b.vertices)}
+        base = max(v[1] for v in a.vertices) <= 0.41
+        assert shift == {0.7 if base else 0.0}
+
+
+def test_pole_reaches_ground(tmp_path):
+    p = ground_project(tmp_path)
+    r = fit(p)
+    sign = p.signs[0]
+    assert (r.poles, r.poles_failed) == (1, 0) and sign.pole == pytest.approx(0.7)
+    assert sign.offset(p.settings.offset) == (3.3, 0.0)       # x·y 는 그대로
+    sign.x, sign.y = 5.0, 0.5                                 # 비탈 위, 판을 올린 자리에서도 바닥까지
+    fit(p)
+    assert sign.pole == pytest.approx(0.5 + 1.85)
+    sign.x, sign.y = None, -0.7
+    fit(p)
+    assert sign.pole == 0.0
+    sign.y = -0.8                                             # 바닥이 조금 높으면 줄인다
+    fit(p)
+    assert sign.pole == pytest.approx(-0.1)
+    assert 'pole' not in sign.to_dict()
+    p.settings.pole_fit = False
+    assert fit(p).poles == 0 and sign.pole == 0.0
+
+
+def test_pole_not_found_or_too_deep(tmp_path):
+    p = ground_project(tmp_path)
+    sign = p.signs[0]
+    sign.x = 8.0                                              # 단면 밖
+    r = fit(p)
+    assert r.poles_failed == 1 and sign.fit_failed and sign.pole == 0.0 and '⚠ 기둥 그대로 1개' in str(r)
+    sign.x, sign.y = None, 3.0
+    fit(p)
+    assert sign.fit_failed and '3.7m' in sign.fit_note
+    p.signs = [Sign('거리표', station=1110, label_station=1110, point='m표', structure='교량')]
+    r = fit(p)
+    assert (r.poles, r.poles_failed, p.signs[0].pole) == (0, 0, 0.0)      # 교량은 늘이지 않는다
+
+
+def test_pole_double_track_uses_deeper_side(tmp_path):
+    p = ground_project(tmp_path, [(-6.0, -0.7), (6.0, -0.7), (6.5, -1.0), (12.0, -1.0)], track_mode='double',
+                       track_distance=4.3, track_direction={'main': -1, 'sub': 1}, track_index={'main': 0, 'sub': 1})
+    fit(p)
+    assert p.signs[0].pole == pytest.approx(1.0)
+
+
+def test_pole_ignores_tunnel_section_at_boundary(route):  # noqa: F811
+    p = Project()
+    p.inputs.route_path = route
+    p.settings.alignment_type, p.settings.offset = '준고속철도', dict(DEFAULT_OFFSET)
+    p.signs = [Sign('거리표', station=1110, label_station=1110, point='km표')]
+    r = fit(p)
+    assert r.poles_borrowed == 1 and p.signs[0].pole == pytest.approx(0.7) and '1099.5' in p.signs[0].fit_note
+
+
+@pytest.mark.parametrize('kind', ['거리표', '곡선표', '기울기표'])
+def test_export_writes_extended_pole(tmp_path, monkeypatch, fallback_font, kind):
+    """세 종류 모두 내보낸 CSV 의 기둥이 바닥까지 내려간다"""
+    import dataclasses
+    from pathlib import Path
+    from infrastructure.csvmesh import parse_csv_mesh
+    from project.service import DEFAULT_PATHS, ProjectService
+    fixtures = Path(__file__).parent / 'fixtures' / 'yongmun_hongcheon'
+    p = ground_project(tmp_path)
+    p.inputs.alignment_path = str(fixtures / 'bve_alignment.txt')
+    p.settings.target_directory = str(tmp_path / 'Object' / 'post')
+    (tmp_path / 'Object' / 'post').mkdir(parents=True)
+    service = ProjectService(p, lambda m: None, {
+        k: dataclasses.replace(v, work_directory=str(tmp_path / 'work' / k)) for k, v in DEFAULT_PATHS.items()})
+    p.signs = [service.sign_factory().make(kind, 65000, structure='토공')]
+    service.export()
+    out = next((tmp_path / 'Object' / 'post').rglob(f'{p.signs[0].name}.csv'))
+    parts = parse_csv_mesh(out.read_text(encoding='utf-8').splitlines())
+    assert min(_ys(parts, POLE)) == pytest.approx(-0.7, abs=1e-3)

@@ -30,7 +30,9 @@ class Sign:
         source: auto | edited | manual
         key: 처음 만들어진 자리 '측점:주요점' — 편집해도 바뀌지 않는다. 다시 생성할 때 수정본이 어느 자동 표지판을
             대신하는지 찾는 데 쓴다.
-        fit, fit_note, fit_failed: 터널 벽 자동 맞춤 결과 (project.fitting) — 단면에서 다시 구하므로 저장하지 않는다
+        fit, pole: 구조물 단면에 자동으로 맞춘 결과 (project.fitting) — 단면에서 다시 구하므로 저장하지 않는다
+            fit = 터널 벽에 맞춘 선로별 x, pole = 토공 바닥까지 기둥을 늘인 길이 (판 높이는 그대로)
+        fit_note, fit_failed: 맞춤 설명, 맞추지 못했는지
     """
     kind: str
     station: float
@@ -47,6 +49,7 @@ class Sign:
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
 
     fit: dict = field(default_factory=dict, compare=False, metadata=DERIVED)      # {'main': x, 'sub': x}
+    pole: float = field(default=0.0, compare=False, metadata=DERIVED)
     fit_note: str = field(default='', compare=False, metadata=DERIVED)
     fit_failed: bool = field(default=False, compare=False, metadata=DERIVED)
 

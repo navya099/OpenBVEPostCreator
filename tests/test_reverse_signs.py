@@ -46,7 +46,7 @@ def test_reverse_curve_build(tmp_path):
 
     calls, created = [], []
     proc = CurveProcessor(str(tmp_path), str(tmp_path), 'x/Object/c', '고속철도', OFFSET, 1, lambda m: None)
-    proc.processor.process = lambda *a: calls.append(a[1:7])
+    proc.processor.process = lambda *a, **k: calls.append(a[1:7])
     proc.factory.create = lambda ip, sign, *a: created.append((sign.point, sign.station))
     proc.filter.filter = lambda ipdatas, s, e: [(ipdatas[0], [['SP', 1000], ['PC', 1100], ['CP', 1300], ['PS', 1400]])]
 
@@ -96,7 +96,7 @@ def test_reverse_metro_tcl_and_speed_limit(monkeypatch, tmp_path):
 
     monkeypatch.setattr(metro, 'CityLineProcess', FakeCity)
     monkeypatch.setattr(metro.CurveOutputService, 'copy_and_export',
-                        staticmethod(lambda src, work, openf, img, template, r, append_files=(): exported.append((template, len(append_files)))))
+                        staticmethod(lambda src, work, openf, img, template, r, append_files=(), **k: exported.append((template, len(append_files)))))
 
     ip = IPdata(IPNO=1, curvetype='완화곡선', radius=300, SP_STA=1000, PC_STA=1050, CP_STA=1200, PS_STA=1280)
     w = metro.CityLineProcessorWrapper(str(tmp_path), str(tmp_path))

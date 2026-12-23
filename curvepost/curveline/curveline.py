@@ -11,8 +11,8 @@ class CurveLineProcessor:
         self.trainline = TrainLineProcessorWrapper(source_directory, work_directory,
                                                    station_plate=al_type != '일반철도')
 
-    def process(self, ip, design_type, sign_type, station_text, img_f_name, openfile_name, structure, speed):
+    def process(self, ip, design_type, sign_type, station_text, img_f_name, openfile_name, structure, speed, pole=0.0):
         """design_type: 설계 방향 주요점(템플릿·완화곡선장 기준), sign_type: 표지판에 표시할 주요점"""
         if self.al_type == '도시철도':
-            return self.cityline.process(ip, design_type, sign_type, img_f_name, openfile_name, structure, speed)
-        return self.trainline.process(ip, design_type, sign_type, station_text, img_f_name, openfile_name, structure)
+            return self.cityline.process(ip, design_type, sign_type, img_f_name, openfile_name, structure, speed, pole)
+        return self.trainline.process(ip, design_type, sign_type, station_text, img_f_name, openfile_name, structure, pole)

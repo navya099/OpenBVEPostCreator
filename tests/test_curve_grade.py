@@ -126,7 +126,7 @@ def test_normal_line_has_no_curve_post_in_tunnel(alignment, expected, tmp_path):
     logs = []
     proc = CurveProcessor(str(tmp_path), str(tmp_path), 'x/Object/c', alignment,
                           {'토공': (3.3, 0), '교량': (3.0, 0), '터널': (4.5, 0)}, 10, logs.append)
-    proc.processor.process = lambda *a: None
+    proc.processor.process = lambda *a, **k: None
     ips = [IPdata(IPNO=1, radius=600), IPdata(IPNO=2, radius=700)]
     # IP1: 토공 구간 SP/PS, IP2: 터널 구간 BC/EC
     lines = {1: [['SP', 1000], ['PS', 1400]], 2: [['BC', 1600], ['EC', 1900]]}

@@ -1,20 +1,28 @@
-"""터널 표지판 x 자동 맞춤 — 그 측점의 터널 단면에서 벽까지 거리를 재서 표지판 뒷면을 벽에 붙인다 (Qt 없음)
+"""표지판을 구조물 단면에 자동 맞춤 (Qt 없음)
+
+터널 — 그 측점의 터널 단면에서 벽까지 거리를 재서 표지판 뒷면을 벽에 붙인다 (x)
 
 - 대상: 구조물이 터널이고 x 를 직접 넣지 않은 표지판 (Sign.x 가 None). 직접 넣은 x 는 그대로 쓴다.
 - 결과는 Sign.fit = {'main': x, 'sub': x} (선로 중심에서 거리, 방향 없음) 와 Sign.fit_note 에 넣는다.
-  단면에서 다시 구할 수 있는 값이라 프로젝트 파일에는 저장하지 않는다.
+  (Sign.pole 도) 단면에서 다시 구할 수 있는 값이라 프로젝트 파일에는 저장하지 않는다.
 - 벽을 못 찾거나 거리가 WALL_RANGE 밖이면 fit 을 비우고(= 기본 오프셋) fit_failed 로 표시한다.
 - 갱구처럼 노선 파일이 그 블록에 터널 단면을 놓지 않은 곳은 앞뒤 NEAR_BLOCKS 블록 안의 터널 단면을 쓴다.
+
+토공 — 판 높이(레일면 기준)는 그대로 두고 기둥을 노반까지 늘인다 (Sign.pole, 기초는 기둥 아래를 따라간다)
+- y 를 직접 넣었어도 그 높이에서 바닥까지 늘인다. 바닥이 기둥 아래보다 조금(POLE_SHORTEN 이내) 높으면 줄인다.
+- 바닥이 없거나 POLE_EXTEND_MAX 보다 깊으면 템플릿 기둥 그대로 두고 fit_failed 로 표시한다.
 """
 import math
 from dataclasses import dataclass
 
 from infrastructure.csvmesh import template_mesh
 from infrastructure.mounting import POINT_HEIGHT
-from project.structures import BLOCK, StructureSections, wall_distance
+from project.structures import BLOCK, StructureSections, floor_height, has_roof, wall_distance
 
 WALL_RANGE = (2.0, 6.0)      # 벽으로 믿는 거리. 더 멀면 옆 선로 너머의 벽이거나 정거장 등 특수 단면
 NEAR_BLOCKS = 2
+POLE_EXTEND_MAX = 3.0
+POLE_SHORTEN = 0.3
 
 
 @dataclass
@@ -22,11 +30,19 @@ class FitResult:
     fitted: int = 0          # 단면에 맞춘 표지판
     borrowed: int = 0        # 그중 가까운 블록의 터널 단면을 쓴 것
     failed: int = 0          # 터널인데 맞추지 못해 기본 오프셋을 쓰는 것
+    poles: int = 0           # 기둥을 바닥에 맞춘 토공 표지판
+    poles_borrowed: int = 0
+    poles_failed: int = 0    # 바닥을 찾지 못해 기둥을 그대로 둔 것
 
     def __str__(self):
-        near = f' (갱구 등 가까운 터널 단면 사용 {self.borrowed}개)' if self.borrowed else ''
-        fail = f', ⚠ 기본 오프셋 사용 {self.failed}개' if self.failed else ''
-        return f'터널 벽 자동 맞춤 {self.fitted}개{near}{fail}'
+        texts = []
+        for name, done, near, failed, fallback in (
+                ('터널 벽 자동 맞춤', self.fitted, self.borrowed, self.failed, '기본 오프셋 사용'),
+                ('토공 기둥 바닥 맞춤', self.poles, self.poles_borrowed, self.poles_failed, '기둥 그대로')):
+            if done or failed:
+                texts.append(f'{name} {done}개' + (f' (경계라 가까운 단면 사용 {near}개)' if near else '')
+                             + (f', ⚠ {fallback} {failed}개' if failed else ''))
+        return ' · '.join(texts)
 
 
 def plate_profile(sign, alignment_type: str) -> tuple:
@@ -94,17 +110,48 @@ def fit_sign(sign, settings, sections: StructureSections) -> tuple[dict, str, bo
     return {}, f'{reason} — 기본 오프셋 사용', False
 
 
-def fit_signs(project, sections: StructureSections) -> FitResult:
-    """프로젝트 전체의 터널 표지판을 다시 맞춘다"""
-    result = FitResult()
-    active = project.settings.tunnel_fit and sections.requested
-    for sign in project.signs:
-        sign.fit, sign.fit_note, sign.fit_failed = {}, '', False
-        if not active or sign.structure != '터널' or sign.x is not None:
+def fit_pole(sign, settings, sections: StructureSections) -> tuple[float | None, str, bool]:
+    """(기둥을 늘일 길이, 설명, 가까운 단면을 썼는지). 바닥을 못 찾으면 길이 None"""
+    offset = settings.offset or {sign.structure: (0.0, 0.0)}
+    y = sign.offset(offset)[1]
+    reason = '토공 바닥을 찾지 못함'
+    for station in _nearby(sign.station):
+        section = sections.section_at(station, sign.structure)
+        if not section or has_roof(section):
             continue
-        sign.fit, sign.fit_note, borrowed = fit_sign(sign, project.settings, sections)
-        sign.fit_failed = not sign.fit
-        result.fitted += bool(sign.fit)
-        result.borrowed += borrowed
-        result.failed += sign.fit_failed
+        floors = [floor_height(section, center + side * sign.offset(offset, track)[0], y + POLE_SHORTEN)
+                  for track, (side, center) in track_sides(settings).items()]
+        if any(f is None for f in floors):
+            continue
+        length = round(y - min(floors), 3)      # 복선은 오브젝트를 같이 쓰므로 깊은 쪽에 맞춘다 (다른 쪽은 묻힌다)
+        if length > POLE_EXTEND_MAX:
+            reason = f'바닥이 {length:g}m 아래로 한계({POLE_EXTEND_MAX:g}m)를 넘음'
+            break
+        near = '' if station == sign.station else f' (이 자리에 토공 단면이 없어 측점 {station:g} 의 단면 사용)'
+        change = f'기둥을 {abs(length):g}m {"늘임" if length > 0 else "줄임"}' if length else '기둥 길이 그대로'
+        return length, f'토공 바닥 y {y - length:g} 에 맞춰 {change}{near}', bool(near)
+    return None, f'{reason} — 기둥 길이 그대로', False
+
+
+def fit_signs(project, sections: StructureSections) -> FitResult:
+    """프로젝트 전체의 터널 표지판(x)과 토공 표지판(기둥)을 다시 맞춘다"""
+    result, settings = FitResult(), project.settings
+    for sign in project.signs:
+        sign.fit, sign.pole, sign.fit_note, sign.fit_failed = {}, 0.0, '', False
+        if not sections.requested:
+            continue
+        if sign.structure == '터널' and settings.tunnel_fit and sign.x is None:
+            sign.fit, sign.fit_note, borrowed = fit_sign(sign, settings, sections)
+            sign.fit_failed = not sign.fit
+            result.fitted += bool(sign.fit)
+            result.borrowed += borrowed
+            result.failed += sign.fit_failed
+        elif sign.structure == '토공' and settings.pole_fit \
+                and template_mesh(sign.kind, settings.alignment_type, sign.template):
+            length, sign.fit_note, borrowed = fit_pole(sign, settings, sections)
+            sign.fit_failed = length is None
+            sign.pole = length or 0.0
+            result.poles += length is not None
+            result.poles_borrowed += borrowed
+            result.poles_failed += sign.fit_failed
     return result

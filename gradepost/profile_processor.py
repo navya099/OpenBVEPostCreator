@@ -94,6 +94,7 @@ class ProfileProcessor:
                 output_filename=img_f_name,
                 source_directory=self.source_directory,
                 work_directory=self.work_directory,
+                pole=sign.pole,
                 replacements={
                     f'LoadTexture, {design_key}.png,': f'LoadTexture, {img_f_name}.png,',
                     # 일반/준고속/도시철도 VIP 오브젝트의 기울기표 텍스처 (process_vertical에서 생성)

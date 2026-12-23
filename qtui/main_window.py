@@ -149,14 +149,14 @@ class MainWindow(QMainWindow):
         self.log_view.appendPlainText(str(message))
 
     def refit(self):
-        """터널 표지판 x 를 단면의 벽에 다시 맞춘다"""
+        """터널 표지판 x·토공 표지판 기둥을 단면에 다시 맞춘다"""
         data = self.viewports.data
         data.load(self.project)
         self.fit_result = fit_signs(self.project, data.sections)
 
     def log_fit(self):
-        if self.fit_result.fitted or self.fit_result.failed:
-            self.log(str(self.fit_result))
+        if text := str(self.fit_result):
+            self.log(text)
 
     def _inputs_changed(self):
         self.model.refresh_offsets()

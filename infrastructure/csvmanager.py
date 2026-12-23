@@ -12,6 +12,7 @@ class CSVManager:
         work_directory: str,
         replacements: dict,
         append_files: tuple[str, ...] = (),
+        pole: float = 0.0,
     ):
         """원본 CSV(와 덧붙일 CSV들)를 합쳐 문자열을 교체한 사본을 작업 폴더에 저장
 
@@ -22,12 +23,13 @@ class CSVManager:
             work_directory: 작업 폴더
             replacements: 교체할 문자열 딕셔너리
             append_files: 원본 뒤에 이어 붙일 CSV 파일 경로들 (교체는 붙인 내용에도 적용됨)
+            pole: 기둥을 아래로 늘이는 길이 (조립식 템플릿만)
         Returns:
             사본 파일 경로
         """
         output_file = os.path.join(work_directory, f'{output_filename}.csv')
 
-        lines = CSVManager._raw_template_lines(source_directory, open_filename)
+        lines = CSVManager._raw_template_lines(source_directory, open_filename, pole)
         lift = mounting.tunnel_lift(lines, open_filename)
         for add_file in append_files:      # 덧붙이는 CSV 도 템플릿 원점 기준이라 같이 올린다
             if lines and not lines[-1].endswith('\n'):
@@ -49,20 +51,20 @@ class CSVManager:
         return output_file
 
     @staticmethod
-    def template_lines(source_directory: str, template_name: str) -> list[str]:
+    def template_lines(source_directory: str, template_name: str, pole: float = 0.0) -> list[str]:
         """템플릿 CSV 내용 (터널 템플릿은 참고도 설치 높이로 올린 것 — infrastructure/mounting.py)"""
-        lines = CSVManager._raw_template_lines(source_directory, template_name)
+        lines = CSVManager._raw_template_lines(source_directory, template_name, pole)
         if lines and not lines[-1].endswith('\n'):
             lines[-1] += '\n'
         return lines + mounting.lift_lines(mounting.tunnel_lift(lines, template_name), template_name)
 
     @staticmethod
-    def _raw_template_lines(source_directory: str, template_name: str) -> list[str]:
+    def _raw_template_lines(source_directory: str, template_name: str, pole: float = 0.0) -> list[str]:
         """템플릿 원본. 통짜 CSV가 없으면 부품 조립 정보(assembly.json)로 만든다."""
         path = os.path.join(source_directory, f'{template_name}.csv')
         if os.path.exists(path):
             return CSVManager._read_lines(path)
-        return assembly.assemble_lines(source_directory, template_name)
+        return assembly.assemble_lines(source_directory, template_name, pole)
 
     @staticmethod
     def _read_lines(path):

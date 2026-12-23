@@ -30,6 +30,7 @@ class KMOutputManager(BaseOutputManager):
                 imgdata.openfile_name, imgdata.imgname,
                 source_directory=source_directory,
                 work_directory=self.work_directory,
+                pole=sign.pole,
                 replacements={f'LoadTexture, {post_type}.png,': f'LoadTexture, {imgdata.imgname}.png,'}
             )
             index, post = syntax_factory.create(

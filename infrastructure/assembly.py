@@ -107,10 +107,11 @@ def part_height(lines: list[str]) -> float:
 
 
 def place(source_directory: str, template_name: str, spec: dict | None = None,
-          signs: dict | None = None) -> list[PlacedPart]:
+          signs: dict | None = None, pole: float = 0.0) -> list[PlacedPart]:
     """템플릿의 부품을 부착 관계대로, 표지판 판을 규칙대로 놓는다.
 
     spec·signs 를 주면 assembly.json 대신 그것을 쓴다 (미리보기에서 값을 바꿔 볼 때).
+    pole: 기둥을 아래로 늘이는 길이 (m, 음수면 줄임). 원점과 판은 그대로고, 기둥 하단에 붙은 기초는 따라 내려간다.
     """
     if spec is None:
         spec = load_assembly(source_directory).get(template_name)
@@ -125,6 +126,9 @@ def place(source_directory: str, template_name: str, spec: dict | None = None,
         _check_name(template_name, name, placed)
         attach = _attach_point(template_name, entry['부착'], root, placed)
         origin = tuple(a + d for a, d in zip(attach, entry['위치']))
+        if pole and entry.get('생성') == '기둥':
+            entry = {**entry, '높이': entry['높이'] + pole}
+            origin = (origin[0], origin[1] - pole, origin[2])
         if '생성' in entry:  # 파라메트릭 부품: 높이 등 치수로 메시를 만든다
             lines = parametric.generate(entry)
             height = part_height(lines)
@@ -176,11 +180,11 @@ def _attach_point(template_name, ref, root, placed):
     return placed[owner].points[point]
 
 
-def assemble_lines(source_directory: str, template_name: str) -> list[str]:
+def assemble_lines(source_directory: str, template_name: str, pole: float = 0.0) -> list[str]:
     """조립한 템플릿 CSV 내용 (줄 목록, 줄바꿈 포함)"""
     sign_texture = f'{template_name.split("_")[0]}.png'
     lines = [f';{template_name} — {ASSEMBLY_FILE} 로 조립\n']
-    for p in place(source_directory, template_name):
+    for p in place(source_directory, template_name, pole=pole):
         lines.append(f';부품 {p.name}: {p.part}\n')
         for line in p.lines:
             if line.split(',')[0].strip().lower() == 'loadtexture':
