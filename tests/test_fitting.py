@@ -4,7 +4,7 @@ import pytest
 from common.bve_syntax import rotation_for
 from kmpost.syntax_factory import KMBVESyntaxFactory
 from model.sign import Sign
-from project.fitting import fit_distance, fit_signs, plate_profile
+from project.fitting import fit_distance, fit_signs, plate_profile, pole_radius
 from project.project import DEFAULT_OFFSET, Project
 from project.structures import StructureSections, wall_distance, wall_parts
 from test_structures import TUNNEL, _extrude, route  # noqa: F401  (route 는 fixture)
@@ -289,10 +289,13 @@ def test_bridge_stands_on_parapet(tmp_path):
     r = fit(p)
     sign = p.signs[0]
     assert (r.bridges, r.bridges_failed) == (1, 0)
-    assert sign.offset(p.settings.offset) == (pytest.approx(3.1), 0.0) and sign.pole == pytest.approx(-0.03)
+    assert sign.offset(p.settings.offset) == (sign.fit['main'], 0.0)
+    radius = pole_radius(sign, '준고속철도')
+    assert 0.03 <= radius < 0.035 and sign.fit['main'] + radius == pytest.approx(3.06 - 0.005, abs=0.001)
+    assert sign.pole == pytest.approx(-0.03)
     p.settings.track_direction = {'main': 1, 'sub': None}
     fit(p)
-    assert sign.fit['main'] == pytest.approx(2.6)
+    assert sign.fit['main'] == pytest.approx(2.6)             # 오른쪽은 난간이 없어 턱 가운데
     p.settings.bridge_fit = False
     assert fit(p).bridges == 0 and sign.fit == {} and sign.pole == 0.0
 
@@ -345,3 +348,10 @@ def test_embankment_shoulder_is_not_parapet(tmp_path):
     p = bridge_project(tmp_path, [(-6.0, -3.0), (-4.0, -0.7), (-3.6, -0.7), (0.0, -0.6), (4.0, -0.7), (6.0, -3.0)])
     deck = StructureSections.from_project(p).deck_at(1110, '교량')
     assert parapet(deck, -1) is None and parapet(deck, 1) is None
+
+
+def test_bridge_railing_at_inner_edge(tmp_path):
+    """난간이 턱 안쪽에 붙어 자리가 없으면 턱 안쪽 끝에 세운다"""
+    p = bridge_project(tmp_path, DECK, [(x + 0.05, y) for x, y in RAIL])
+    fit(p)
+    assert p.signs[0].fit['main'] == pytest.approx(3.0)

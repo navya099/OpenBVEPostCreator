@@ -299,6 +299,19 @@ def parapet(deck, side: int, center: float = 0.0) -> tuple[float, float, float] 
     return inner, outer, top
 
 
+def railing(section, side: int, curb: tuple, center: float = 0.0) -> float | None:
+    """턱(parapet 결과) 위에 있는 난간의 선로 쪽 끝까지 거리. 난간이 없으면 None"""
+    inner, outer, top = curb
+    near = []
+    for piece in _pieces(section):
+        if _extent(piece, 0) >= MIN_DECK_WIDTH or max(p[1] for a, b, _ in piece for p in (a, b)) <= top + 0.05:
+            continue
+        xs = [(p[0] - center) * side for a, b, _ in piece for p in (a, b)]
+        if max(xs) > inner and min(xs) < outer:
+            near.append(min(xs))
+    return min(near) if near else None
+
+
 def wall_distance(section, side: int, y: float, center: float = 0.0) -> float | None:
     """높이 y 에서 선로 중심(center) → 가장 가까운 면까지 거리 (side: -1 왼쪽, 1 오른쪽)"""
     xs = []

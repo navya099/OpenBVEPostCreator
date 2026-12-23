@@ -12,8 +12,10 @@
 - y 를 직접 넣었어도 그 높이에서 바닥까지 늘인다. 바닥이 기둥 아래보다 조금(POLE_SHORTEN 이내) 높으면 줄인다.
 - 바닥이 없거나 POLE_EXTEND_MAX 보다 깊으면 템플릿 기둥 그대로 두고 fit_failed 로 표시한다.
 
-교량 — 가장자리 난간 턱의 가운데에 세우고(x), 판 높이는 그대로 두고 기둥 아래를 턱 윗면에 맞춘다 (Sign.pole)
+교량 — 가장자리 난간 턱에 세우고(x), 판 높이는 그대로 두고 기둥 아래를 턱 윗면에 맞춘다 (Sign.pole)
 - 난간 파이프·방음판 같은 가는 물체는 빼고 가장 바깥의 좁은 윗면을 턱으로 본다 (structures.parapet).
+- 턱 가운데에 세우되, 난간이 있으면 기둥이 겹치지 않게 난간의 선로 쪽에 RAILING_GAP 띄워 세운다 (판도 선로 쪽으로 나와 있다).
+  그러면 기둥 중심이 턱 밖으로 나갈 만큼 좁으면 턱 안쪽 끝에 세운다.
 - 턱이 없는 상판이거나 x 를 직접 넣었으면 그 x 자리의 상판 윗면에 기둥만 맞춘다.
 - 턱이 기둥 아래보다 POLE_SHORTEN 넘게 높으면(높은 방호벽 등) 맞추지 않고 ⚠ — y 를 턱 높이쯤으로 넣으면 맞춰진다.
 """
@@ -22,12 +24,14 @@ from dataclasses import dataclass
 
 from infrastructure.csvmesh import template_mesh
 from infrastructure.mounting import POINT_HEIGHT
-from project.structures import BLOCK, DECK_LOWEST, StructureSections, floor_height, has_roof, parapet, wall_distance
+from infrastructure.parametric import POLE_TEXTURE
+from project.structures import BLOCK, DECK_LOWEST, StructureSections, floor_height, has_roof, parapet, railing, wall_distance
 
 WALL_RANGE = (2.0, 6.0)      # 벽으로 믿는 거리. 더 멀면 옆 선로 너머의 벽이거나 정거장 등 특수 단면
 NEAR_BLOCKS = 2
 POLE_EXTEND_MAX = 3.0
 POLE_SHORTEN = 0.3
+RAILING_GAP = 0.005
 
 
 @dataclass
@@ -142,6 +146,20 @@ def fit_pole(sign, settings, sections: StructureSections) -> tuple[float | None,
     return None, f'{reason} — 기둥 길이 그대로', False
 
 
+def pole_radius(sign, alignment_type: str) -> float:
+    """템플릿 기둥의 반지름 (기둥은 원점에 서고 조립할 때 맨 먼저 놓인다)"""
+    pole = next((part for part in template_mesh(sign.kind, alignment_type, sign.template)
+                 if part.texture == POLE_TEXTURE), None)
+    return max(abs(v[0]) for v in pole.vertices) if pole else 0.0
+
+
+def _curb_position(section, side, center, curb, radius) -> float:
+    inner, outer, _ = curb
+    rail = railing(section, side, curb, center)
+    middle = (inner + outer) / 2
+    return middle if rail is None else max(min(middle, rail - radius - RAILING_GAP), inner)
+
+
 def fit_bridge(sign, settings, sections: StructureSections) -> tuple[dict, float | None, str, bool]:
     """(fit, 기둥을 늘일 길이, 설명, 가까운 단면을 썼는지). 맞추지 못하면 길이 None"""
     offset = settings.offset or {sign.structure: (0.0, 0.0)}
@@ -160,12 +178,14 @@ def fit_bridge(sign, settings, sections: StructureSections) -> tuple[dict, float
 
     if sign.x is None:
         for station in _nearby(sign.station):
-            if has_roof(sections.section_at(station, sign.structure)):
+            section = sections.section_at(station, sign.structure)
+            if has_roof(section):
                 continue
             deck = sections.deck_at(station, sign.structure)
             curbs = {t: parapet(deck, side, center) for t, (side, center) in sides.items()}
             if all(c and WALL_RANGE[0] <= (c[0] + c[1]) / 2 <= WALL_RANGE[1] for c in curbs.values()):
-                fit = {t: round((inner + outer) / 2, 3) for t, (inner, outer, _) in curbs.items()}
+                radius = pole_radius(sign, settings.alignment_type)
+                fit = {t: round(_curb_position(section, *sides[t], curb, radius), 3) for t, curb in curbs.items()}
                 return result(fit, [c[2] for c in curbs.values()], '교량 난간 턱', station)
     # 턱이 없거나 x 를 직접 넣었다: 지금 x 자리의 상판
     if not has_roof(sections.section_at(sign.station, sign.structure)):
