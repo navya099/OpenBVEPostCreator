@@ -450,6 +450,8 @@ def _clearance(section, walls, sign, placement, alignment_type, center=0.0) -> s
         gap = touch - abs(placement.x)
         state = '벽에 맞음' if abs(gap) < 0.05 else f'벽에서 {gap:.2f}m 떨어짐' if gap > 0 else f'⚠ 벽 속 {-gap:.2f}m'
         return f' · 높이 {y:.2f}m 벽 x {side * wall:.2f} ({state})'
+    if sign.platform is not None:
+        return f' · 승강장 바닥 y {sign.platform:.2f} 위'
     floor = floor_height(section, center + placement.x, placement.y - sign.pole + 0.3)
     if floor is None:
         return ' · ⚠ 아래에 바닥이 없음'

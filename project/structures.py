@@ -3,6 +3,7 @@
 - route.csv 의 $Include(파일:측점보정) 를 따라가 .WallL/R·.DikeL/R 정의와 레일별 .wall/.dike 구간을 모은다.
   쓰는 것은 본선(레일 0)과, 복선이면 부본선 레일의 것 — 복선 노반은 .dike 0;-1;… 과 .dike 1;1;… 로 나눠 깔기도 한다.
   부본선 레일의 오브젝트는 설정한 선로 중심 간격만큼 옮겨 놓는다.
+- 승강장(.form 과 .FormL/R·.FormCL/CR)은 두 선로 사이를 채우게 가운데 판(FormC)을 늘이고 줄여 놓는다. 지붕은 읽지 않는다.
 - 대피선·건넘선 등 다른 레일은 .rail 의 위치를 읽어 보기(scene_at·scene_parts)와 토공 바닥에만 쓴다.
   터널 벽·교량 난간 맞춤은 옆 노선의 구조물에 끌려가지 않게 본선·부본선 것만 본다.
   .wall·.dike 는 25m 블록마다 놓이고 블록 시작이 오브젝트 원점이다 (중간 측점의 명령은 그 블록 시작부터).
@@ -23,6 +24,7 @@ MIN_DECK_WIDTH = 0.15      # 교량: 이보다 가는 덩어리(난간·방음�
 PARAPET_MAX_WIDTH = 0.8    # 교량: 가장자리 윗면이 이보다 넓으면 턱이 아니라 상판
 PARAPET_MIN_STEP = 0.1     # 교량: 턱은 바로 안쪽보다 이만큼은 솟아 있다
 DECK_LOWEST = -1.5         # 교량: 레일면에서 이보다 낮은 면(교각 코핑 등)은 상판이 아니다
+PLATFORM_TOP = 2.0         # 승강장 오브젝트에서 이 높이까지의 면만 바닥으로 본다 (벽·안내판 윗면 제외)
 SCENE_RANGE = 40.0         # 본선에서 이보다 먼 레일은 보기에도 넣지 않는다
 CUT_MARGIN = 0.5          # 블록 끝면과 겹치는 자리에서는 이만큼 안쪽을 자른다
 KINDS = ('wall', 'dike')
@@ -30,6 +32,8 @@ KINDS = ('wall', 'dike')
 _DEFINE = re.compile(r'^(?:structure)?\.(wall|dike)([lr])\s*\(\s*(\d+)\s*\)(?:\.load)?\s*(.+)$', re.I)
 _TRACK = re.compile(r'^(?:track)?\.(wall|dike)(end)?\b\s*(.*)$', re.I)
 _RAIL = re.compile(r'^(?:track)?\.rail(start|end)?(?=[\s(])\s*(.*)$', re.I)
+_FORM_DEFINE = re.compile(r'^(?:structure)?\.form(c?[lr])\s*\(\s*(\d+)\s*\)(?:\.load)?\s*([^\s;].*)$', re.I)
+_FORM = re.compile(r'^(?:track)?\.form(?=[\s(])\s*(.*)$', re.I)
 _RAIL_DEFINE = re.compile(r'^(?:structure)?\.rail\s*\(\s*(\d+)\s*\)(?:\.load)?\s*([^\s;].*)$', re.I)
 _RAIL_TYPE = re.compile(r'^(?:track)?\.railtype(?=[\s(])\s*(.*)$', re.I)
 # 레일 종류가 선로인지 오브젝트 이름으로 본다: 노선 제작자들은 사면·트로프·도로도 보조 레일에 태워 깐다
@@ -84,6 +88,7 @@ class RouteStructures:
     objects: dict = field(default_factory=dict)      # (wall|dike, l|r, 번호) → Object 폴더 기준 경로
     events: list = field(default_factory=list)       # 레일 0 의 (블록 번호, 종류, (방향, 번호) | None=끝)
     rails: dict = field(default_factory=dict)        # 레일 → ([블록 번호], [(x, y, 끝인지)])
+    forms: dict = field(default_factory=dict)        # 블록 번호 → [(기준 레일, 상대 레일 | 'L' | 'R' | None, 승강장 번호)]
     missing: list = field(default_factory=list)      # 못 찾은 $Include 파일
 
     @classmethod
@@ -136,6 +141,14 @@ class RouteStructures:
                 if m:
                     self._track(m, position[0], raw)
                     continue
+                m = _FORM_DEFINE.match(expr)
+                if m:
+                    self.objects['form', m[1].lower(), int(m[2])] = m[3].split(';')[0].strip()
+                    continue
+                m = _FORM.match(expr)
+                if m:
+                    self._form(m, position[0])
+                    continue
                 m = _RAIL_DEFINE.match(expr)
                 if m:
                     self._rail_objects[int(m[1])] = m[2].split(';')[0].strip()
@@ -169,6 +182,15 @@ class RouteStructures:
             self._rail_events.append((math.floor(station / BLOCK + 1e-9), rail, (m[1] or '').lower() == 'end', x, y))
             if len(args) > 3 and args[3]:
                 self._rail_type(station, args[0], args[3])
+
+    def _form(self, m, station):
+        args = [a.strip().upper() for a in m[1].strip().strip('()').split(';')] + [''] * 4
+        try:
+            other = args[1] if args[1] in ('L', 'R') else int(float(args[1] or 0)) or None
+            form = int(float(args[0] or 0)), {-1: 'L', -2: 'R'}.get(other, other), int(float(args[3] or 0))
+        except ValueError:
+            return
+        self.forms.setdefault(math.floor(station / BLOCK + 1e-9), []).append(form)      # 적은 블록에만 놓인다
 
     def _rail_type(self, station, rail, index):
         try:
@@ -230,6 +252,22 @@ class RouteStructures:
                 if path and os.path.splitext(re.split(r'[\\/]', path)[-1])[0].lower() != 'null':
                     out.append(path)
         return out
+
+
+def stretch_platform(parts: list[MeshPart], near: float, far: float) -> list[MeshPart]:
+    """가운데 판(FormCL/CR)을 상대 선로의 승강장까지 늘인다 — OpenBVE 와 같은 꼭짓점 규칙:
+    0·1번(과 4·5번)이 상대 선로 쪽 가장자리, 2·3번(과 6·7번)이 기준 선로 쪽. near·far: 블록 시작·끝에서 상대 선로까지 거리"""
+    flat = [v for part in parts for v in part.vertices]
+    moved = {}
+    if len(flat) >= 4:
+        moved = {0: near - flat[3][0], 1: far - flat[2][0]}
+    if len(flat) >= 8:
+        moved |= {4: near - flat[7][0], 5: near - flat[6][0]}
+    out, i = [], 0
+    for part in parts:
+        out.append(replace(part, vertices=[(moved.get(i + k, v[0]), *v[1:]) for k, v in enumerate(part.vertices)]))
+        i += len(part.vertices)
+    return out
 
 
 def cut_mesh(parts: list[MeshPart], z: float) -> list:
@@ -314,22 +352,66 @@ class StructureSections:
         return {rail: (x0 + (x1 - x0) * k, y0 + (y1 - y0) * k)
                 for rail, (x0, y0, x1, y1) in self.other_rails(station).items() if self.route.is_track(station, rail)}
 
-    def _scene(self, station: float, structure: str) -> list[tuple]:
-        """본선·부본선에 다른 레일의 오브젝트까지 (파일, x0, y0, x1, y1)"""
-        out = [(path, x, 0.0, x, 0.0) for path, x in self._placed(station, structure)]
-        if self.object_root:
-            for rail, place in self.other_rails(station).items():
-                out += [(self._full(p), *place) for p in self.route.paths_at(station, rail) if self._mesh(self._full(p))]
+    def _forms(self, station: float) -> list[tuple]:
+        """승강장 오브젝트 (Object 기준 경로, x0, y0, x1, y1, 가운데 판이면 상대 선로까지 (시작, 끝) 거리 | None)"""
+        if not self.route:
+            return []
+        rails = self.route.rails_at(station) | {rail: (x, 0.0, x, 0.0) for rail, x in self.tracks}
+        out = []
+        for first, second, index in self.route.forms.get(math.floor(station / BLOCK + 1e-9), []):
+            here, there = rails.get(first), rails.get(second)
+            if here is None or (isinstance(second, int) and there is None):
+                continue
+            stretch = (there[0] - here[0], there[2] - here[2]) if there else None
+            side = ('l' if stretch[0] < 0 else 'r') if stretch else (second or 'L').lower()
+            places = [(side, here, None)]
+            if second:                                          # 상대 레일을 안 적으면 가장자리만 놓인다
+                places.append(('c' + side, here, stretch))
+            if there:
+                places.append(('r' if side == 'l' else 'l', there, None))
+            for name, place, far in places:
+                path = self.route.objects.get(('form', name, index))
+                if path and os.path.splitext(re.split(r'[\\/]', path)[-1])[0].lower() != 'null':
+                    out.append((path, *place, far))
         return out
 
-    def scene_parts(self, station: float, structure: str) -> list[MeshPart]:
-        """보기용: 대피선 등의 구조물까지. 휘어 가는 레일의 오브젝트는 레일을 따라 비스듬히 놓는다"""
+    def _place_parts(self, forms) -> list[MeshPart]:
+        """레일을 따라 비스듬히 놓은 메시. forms: (파일, x0, y0, x1, y1, 늘이기)"""
         out = []
-        for path, x0, y0, x1, y1 in self._scene(station, structure):
-            for part in self._mesh(path):
+        for path, x0, y0, x1, y1, stretch in forms:
+            parts = self._mesh(path)
+            for part in stretch_platform(parts, *stretch) if stretch else parts:
                 out.append(replace(part, vertices=[
                     (x + x0 + (x1 - x0) * z / BLOCK, y + y0 + (y1 - y0) * z / BLOCK, z) for x, y, z in part.vertices]))
         return out
+
+    def _read_forms(self, station: float) -> list[tuple]:
+        if not self.object_root:
+            return []
+        return [(self._full(f[0]), *f[1:]) for f in self._forms(station) if self._mesh(self._full(f[0]))]
+
+    def platform_at(self, station: float, x: float) -> float | None:
+        """x 자리의 승강장 바닥 높이. 승강장이 아니면 None"""
+        forms = self._read_forms(station)
+        if not forms:
+            return None
+        z, _ = self._cut_key(station, '')
+        key = ('form', tuple(forms), round(z, 3))
+        if key not in self._cuts:
+            self._cuts[key] = cut_mesh(self._place_parts(forms), z)
+        return floor_height(self._cuts[key], x, PLATFORM_TOP)
+
+    def _scene(self, station: float, structure: str) -> list[tuple]:
+        """본선·부본선에 다른 레일의 오브젝트와 승강장까지 (파일, x0, y0, x1, y1, 늘이기)"""
+        out = [(path, x, 0.0, x, 0.0, None) for path, x in self._placed(station, structure)]
+        if self.object_root:
+            for rail, place in self.other_rails(station).items():
+                out += [(self._full(p), *place, None) for p in self.route.paths_at(station, rail) if self._mesh(self._full(p))]
+        return out + self._read_forms(station)
+
+    def scene_parts(self, station: float, structure: str) -> list[MeshPart]:
+        """보기용: 대피선 등의 구조물까지. 휘어 가는 레일의 오브젝트는 레일을 따라 비스듬히 놓는다"""
+        return self._place_parts(self._scene(station, structure))
 
     def scene_at(self, station: float, structure: str) -> list:
         """scene_parts 의 단면"""
@@ -363,6 +445,8 @@ class StructureSections:
             return []
         rails = [rail for rail, _ in self.tracks] + (list(self.other_rails(station)) if scene else [])
         names = dict.fromkeys(p for rail in rails for p in self.route.paths_at(station, rail))
+        if scene:
+            names |= dict.fromkeys(f[0] for f in self._forms(station))
         return [p for p in names if not self.object_root or not self._mesh(self._full(p))]
 
     def parts_at(self, station: float, structure: str) -> list[MeshPart]:

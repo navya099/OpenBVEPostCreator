@@ -20,10 +20,14 @@
 - 턱이 없는 상판이거나 x 를 직접 넣었으면 그 x 자리의 상판 윗면에 기둥만 맞춘다.
 - 턱이 기둥 아래보다 POLE_SHORTEN 넘게 높으면(높은 방호벽 등) 맞추지 않고 ⚠ — y 를 턱 높이쯤으로 넣으면 맞춰진다.
 
+승강장 — 토공·교량 표지판이 .form 승강장 위에 서면 노반·상판 대신 승강장 바닥까지로 기둥을 줄인다 (fit_platform)
+- 판 높이는 그대로고, 기초는 승강장 바닥 아래로 묻는다. 복선은 양쪽 다 승강장일 때만 (오브젝트를 같이 쓴다).
+
 옆 선로 — 대피선·건넘선 중심에서 TRACK_CLEARANCE 안에 서는 토공 표지판을 옮긴다 (x, 기둥 맞춤보다 먼저)
 - 선로 사이가 TRACK_CLEARANCE 의 두 배 이상이면 가운데, 좁으면 대피선 바깥쪽에 기본 오프셋만큼 띄워 세운다.
 - 자리가 없거나(선로가 여러 개 겹침) 그 자리의 노반이 평평하지 않으면 옮기지 않고 rail_failed 로 표시한다.
-- x 를 직접 넣은 것과 벽·난간에 맞추는 터널·교량 표지판은 옮기지 않고 가까우면 표시만 한다. 승강장·전주는 보지 않는다.
+- x 를 직접 넣은 것과 벽·난간에 맞추는 터널·교량 표지판은 옮기지 않고 가까우면 표시만 한다. 전주는 보지 않는다.
+- 옮길 자리에 승강장이 있으면 기둥이 승강장 위에 온전히 올라갈 때만 옮긴다.
 """
 import math
 from dataclasses import dataclass
@@ -44,6 +48,8 @@ POLE_EXTEND_MAX = 3.0
 POLE_SHORTEN = 0.3
 RAILING_GAP = 0.005
 CURB_GAP = 0.005
+PLATFORM_MAX = 1.5         # 승강장 바닥이 표지판 원점보다 이보다 높으면 맞추지 않는다
+BURY = 0.02                # 기초 윗면을 승강장 바닥보다 이만큼 아래에 둔다 (면이 겹쳐 깜박이지 않게)
 FOUNDATION_TOP = 0.41      # 이 높이 아래에만 있는 부품은 기초로 본다
 
 
@@ -58,6 +64,7 @@ class FitResult:
     bridges: int = 0         # 난간 턱 안쪽 판(없으면 턱 위·상판)에 맞춘 교량 표지판
     bridges_borrowed: int = 0
     bridges_failed: int = 0
+    platforms: int = 0       # 승강장 바닥에 세운 토공·교량 표지판
     rails: int = 0           # 옆 선로를 피해 옮긴 토공 표지판
     rails_failed: int = 0    # 옆 선로에 너무 가까운 채로 남은 표지판
 
@@ -70,6 +77,8 @@ class FitResult:
             if done or failed:
                 texts.append(f'{name} {done}개' + (f' (경계라 가까운 단면 사용 {near}개)' if near else '')
                              + (f', ⚠ {fallback} {failed}개' if failed else ''))
+        if self.platforms:
+            texts.append(f'승강장 바닥 맞춤 {self.platforms}개')
         if self.rails or self.rails_failed:
             texts.append(f'옆 선로 피하기 {self.rails}개'
                          + (f', ⚠ 옆 선로에 가까운 채로 둠 {self.rails_failed}개' if self.rails_failed else ''))
@@ -147,8 +156,11 @@ def clear_position(rails, default: float) -> tuple[float, str] | None:
     return None
 
 
-def _level_floor(section, x: float, old: float, y: float) -> bool:
-    """x 자리의 바닥이 원래 자리(old)와 같은 높이로 평평한지"""
+def _level_floor(section, platform, x: float, old: float, y: float) -> bool:
+    """x 자리의 바닥이 원래 자리(old)와 같은 높이로 평평한지. platform(x): 승강장 바닥 높이 — 승강장이면 그 위에 온전히 올라가는지"""
+    tops = [platform(x + d) for d in (-FOOT_HALF, 0.0, FOOT_HALF)]
+    if any(t is not None for t in tops):
+        return None not in tops and max(tops) - min(tops) <= FLOOR_STEP
     base = floor_height(section, old, y + POLE_SHORTEN)
     floors = [floor_height(section, x + d, y + POLE_SHORTEN) for d in (-FOOT_HALF, 0.0, FOOT_HALF)]
     return base is not None and all(f is not None and abs(f - base) <= FLOOR_STEP for f in floors)
@@ -176,8 +188,9 @@ def fit_rails(sign, settings, sections: StructureSections) -> tuple[dict, str, b
         reason = '옮길 자리가 없어 그대로 둠' if movable else '자동으로 옮기지 않음'
         if found and not section and '바깥' in found[1]:
             found, reason = None, '바깥쪽 노반 단면을 읽지 못해 그대로 둠'
-        if found and section and not _level_floor(section, center + side * found[0], center + side * x, y):
-            found, reason = None, '옮길 자리의 노반이 평평하지 않아 그대로 둠'
+        if found and section and not _level_floor(section, lambda x: sections.platform_at(sign.station, x),
+                                                          center + side * found[0], center + side * x, y):
+            found, reason = None, '옮길 자리의 바닥이 평평하지 않아 그대로 둠'
         if found:
             fit[track] = found[0]
             notes.append(f'{name}: {near}번을 피해 {found[1]} 옮김 (x {x:g} → {found[0]:g})')
@@ -286,12 +299,28 @@ def fit_bridge(sign, settings, sections: StructureSections) -> tuple[dict, float
     return {}, None, '교량 난간 턱을 찾지 못함 — 기본 오프셋 사용', False
 
 
+def fit_platform(sign, settings, sections: StructureSections) -> tuple[float, float, str] | None:
+    """(승강장 바닥 높이, 기둥을 늘일 길이, 설명). 모든 선로 쪽이 승강장 위가 아니면 None"""
+    offset = settings.offset or {sign.structure: (0.0, 0.0)}
+    y = sign.offset(offset)[1]
+    tops = [sections.platform_at(sign.station, center + side * sign.offset(offset, track)[0])
+            for track, (side, center) in track_sides(settings).items()]
+    if any(t is None or t > y + PLATFORM_MAX for t in tops):
+        return None
+    foundations = [max(v[1] for v in part.vertices)
+                   for part in template_mesh(sign.kind, settings.alignment_type, sign.template) if part.vertices]
+    foundation = max((top for top in foundations if top <= FOUNDATION_TOP), default=None)
+    sink = foundation + BURY if foundation is not None else 0.0
+    note = f'승강장 바닥 y {min(tops):g} 에 세움' + (' (기초는 바닥 아래로 묻음)' if sink else '')
+    return min(tops), round(y - min(tops) + sink, 3), note
+
+
 def fit_signs(project, sections: StructureSections) -> FitResult:
     """프로젝트 전체의 터널(x)·토공(x, 기둥)·교량(x, 기둥) 표지판을 다시 맞춘다"""
     result, settings = FitResult(), project.settings
     for sign in project.signs:
         sign.fit, sign.pole, sign.fit_note, sign.fit_failed = {}, 0.0, '', False
-        sign.rail_note, sign.rail_failed = '', False
+        sign.rail_note, sign.rail_failed, sign.platform = '', False, None
         if not sections.requested:
             continue
         if sign.structure == '토공':               # 기둥 길이는 옮긴 자리의 바닥에서 잰다
@@ -318,6 +347,17 @@ def fit_signs(project, sections: StructureSections) -> FitResult:
             result.bridges += length is not None
             result.bridges_borrowed += borrowed
             result.bridges_failed += sign.fit_failed
+        if (sign.structure == '토공' and settings.pole_fit or sign.structure == '교량' and settings.bridge_fit) \
+                and template_mesh(sign.kind, settings.alignment_type, sign.template) \
+                and (found := fit_platform(sign, settings, sections)):
+            sign.platform, sign.pole, note = found
+            if sign.structure == '교량' and sign.fit:
+                note = f'x 는 난간에 맞추고 {note}'
+            sign.fit_note, result.platforms = note, result.platforms + 1
+            if sign.fit_failed:                     # 노반·난간은 못 찾았어도 승강장에는 섰다
+                sign.fit_failed = False
+                result.poles_failed -= sign.structure == '토공'
+                result.bridges_failed -= sign.structure == '교량'
         if sign.structure != '토공':               # 벽·난간에 맞춘 자리에서 본다
             _, sign.rail_note, sign.rail_failed = fit_rails(sign, settings, sections)
         result.rails += bool(sign.fit) and sign.structure == '토공'

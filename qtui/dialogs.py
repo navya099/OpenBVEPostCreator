@@ -81,7 +81,7 @@ class SettingsDialog(QDialog):
                                    '벽을 찾지 못한 표지판은 위의 기본 오프셋을 쓰고 표에 ⚠ 로 보인다.')
         self.tunnel_fit.setChecked(s.tunnel_fit)
         grid.addWidget(self.tunnel_fit, len(STRUCTURES) + 2, 0, 1, 3)
-        self.pole_fit = QCheckBox('토공 표지판 기둥을 구조물 단면의 바닥까지 늘임 (판 높이는 그대로)')
+        self.pole_fit = QCheckBox('토공 표지판 기둥을 구조물 단면의 바닥(승강장이면 승강장 바닥)까지 맞춤 (판 높이는 그대로)')
         self.pole_fit.setToolTip('입력 패널에서 노선 파일이나 토공 단면을 골랐을 때만. 바닥을 찾지 못한 표지판은 기둥을 그대로 두고 표에 ⚠ 로 보인다.')
         self.pole_fit.setChecked(s.pole_fit)
         grid.addWidget(self.pole_fit, len(STRUCTURES) + 3, 0, 1, 3)
@@ -91,7 +91,7 @@ class SettingsDialog(QDialog):
         grid.addWidget(self.bridge_fit, len(STRUCTURES) + 4, 0, 1, 3)
         self.rail_fit = QCheckBox('대피선 등 옆 선로에 너무 가까운 토공 표지판을 옮김')
         self.rail_fit.setToolTip('입력 패널에서 노선 파일을 골랐을 때만. 옆 선로 중심에서 2.1m 안이면 선로 사이 가운데로, 사이가 4.2m 보다 좁으면 옆 선로 바깥쪽으로 옮긴다.\n'
-                                 '옮길 자리가 없거나 x 를 직접 넣었으면 그대로 두고 표의 x 에 ⚠ 로 보인다. 승강장·전주와 겹치는지는 확인하지 않는다.')
+                                 '옮길 자리가 없거나 x 를 직접 넣었으면 그대로 두고 표의 x 에 ⚠ 로 보인다. 전주와 겹치는지는 확인하지 않는다.')
         self.rail_fit.setChecked(s.rail_fit)
         grid.addWidget(self.rail_fit, len(STRUCTURES) + 5, 0, 1, 3)
         layout.addWidget(offset_group)

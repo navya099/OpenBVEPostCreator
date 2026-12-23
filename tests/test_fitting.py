@@ -500,3 +500,62 @@ def test_tunnel_does_not_fit_to_cut_slope(tmp_path):
     p.signs = [sign := Sign('거리표', station=110, label_station=110, point='km표', structure='터널')]
     fit(p)
     assert sign.fit == {} and sign.fit_failed
+
+
+def _box(near, far, order):
+    """승강장 오브젝트: 윗면 (바깥 가장자리 near, 안쪽 far) 네 꼭짓점 — OpenBVE 가 늘이는 순서"""
+    points = [(near, 0), (near, 25), (far, 25), (far, 0)]
+    return 'CreateMeshBuilder,\n' + '\n'.join(f'AddVertex, {x}, 0.5, {z},' for x, z in points) + f'\nAddFace, {order},\n'
+
+
+def _platform(tmp_path, form, rail=-10.0):
+    p, sign = _siding(tmp_path, rail)
+    for name, near, far in (('FormL', -1.7, -2.6), ('FormR', 1.7, 2.6), ('FormCL', -7.2, -2.6), ('FormCR', 7.2, 2.6)):
+        (tmp_path / 'Object' / f'{name}.csv').write_text(_box(near, far, '0, 1, 2, 3'), encoding='utf-8')
+    route = tmp_path / 'route.csv'
+    route.write_text('\n'.join(f'.{n}(7) {n}.csv,,;메모' for n in ('FormL', 'FormR', 'FormCL', 'FormCR'))
+                     + f'\n{route.read_text(encoding="utf-8")}\n100,.form {form};0;7;', encoding='utf-8')
+    return p, sign
+
+
+def test_platform_shape(tmp_path):
+    from project.structures import StructureSections
+    p, _ = _platform(tmp_path, '0;5')
+    s = StructureSections.from_project(p)
+    tops = {x: s.platform_at(110, x) for x in (-1.6, -1.8, -5.0, -8.2, -8.4, 2.0)}      # 두 선로 사이를 채운다
+    assert tops == {-1.6: None, -1.8: 0.5, -5.0: 0.5, -8.2: 0.5, -8.4: None, 2.0: None}
+    assert s.platform_at(130, -5.0) is None                                              # 적은 블록에만
+    p, _ = _platform(tmp_path, '5;L')
+    s = StructureSections.from_project(p)
+    assert (s.platform_at(110, -17.0), s.platform_at(110, -17.4), s.platform_at(110, -9.0)) == (0.5, None, None)
+    (tmp_path / 'Object' / 'FormCL.csv').unlink()
+    s = StructureSections.from_project(p)
+    assert s.missing_at(110, scene=True) == ['FormCL.csv'] and s.missing_at(110) == []
+
+
+def test_sign_stands_on_platform(tmp_path):
+    from infrastructure.csvmesh import template_mesh
+    p, sign = _platform(tmp_path, '0;5')
+    r = fit(p)
+    assert r.platforms == 1 and '승강장 바닥 맞춤 1개' in str(r) and not sign.fit_failed
+    assert sign.platform == 0.5 and '묻음' in sign.fit_note
+    parts = template_mesh(sign.kind, '준고속철도', sign.template, sign.pole)
+    before = template_mesh(sign.kind, '준고속철도', sign.template)
+    assert max(v[1] for q in parts for v in q.vertices) == max(v[1] for q in before for v in q.vertices)   # 판 높이는 그대로
+    foundation = [q for q in parts if max(v[1] for v in q.vertices) < 1.0]
+    assert foundation and all(v[1] < 0.5 for q in foundation for v in q.vertices)
+    p.settings.pole_fit = False
+    assert fit(p).platforms == 0 and sign.platform is None and sign.pole == 0
+
+
+def test_platform_needs_both_tracks(tmp_path):
+    p, sign = _platform(tmp_path, '0;5')
+    p.settings.track_mode, p.settings.track_distance = 'double', 4.3
+    p.settings.track_direction, p.settings.track_index = {'main': -1, 'sub': 1}, {'main': 0, 'sub': 1}
+    assert fit(p).platforms == 0 and sign.pole == pytest.approx(0.7)       # 상선 쪽은 노반이라 깊은 쪽에 맞춘다
+
+
+def test_moved_sign_and_platform_edge(tmp_path):
+    p, sign = _platform(tmp_path, '5;L', rail=-3.2)        # 대피선 바깥쪽이 승강장: 그 위에 선다
+    fit(p)
+    assert sign.fit == {'main': 6.5} and sign.platform == 0.5
