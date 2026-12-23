@@ -27,6 +27,7 @@ class SignTableModel(QAbstractTableModel):
     def __init__(self, project: Project, parent=None):
         super().__init__(parent)
         self.project = project
+        self.refit = lambda: None      # 터널 벽 자동 맞춤 (MainWindow 가 끼운다) — 목록·속성이 바뀔 때마다
 
     def set_project(self, project: Project):
         self.beginResetModel()
@@ -35,8 +36,15 @@ class SignTableModel(QAbstractTableModel):
 
     def refresh(self):
         """프로젝트 표지판 목록이 통째로 바뀐 뒤 (생성·추가·삭제)"""
+        self.refit()
         self.beginResetModel()
         self.endResetModel()
+
+    def refresh_offsets(self):
+        """입력·설정이 바뀐 뒤 x·y 만 다시 (선택 유지)"""
+        self.refit()
+        if self.project.signs:
+            self.dataChanged.emit(self.index(0, Column.X), self.index(self.rowCount() - 1, Column.Y))
 
     def sign_at(self, row: int):
         return self.project.signs[row]
@@ -74,9 +82,15 @@ class SignTableModel(QAbstractTableModel):
             return QBrush(color) if color else None
         if role == Qt.ForegroundRole and col in (Column.X, Column.Y):
             if (sign.x if col == Column.X else sign.y) is None:
-                return QBrush(QColor('#9a9a9a'))   # 구조물 기본 오프셋
+                if col == Column.X and sign.fit_failed:
+                    return QBrush(QColor('#c62828'))
+                if col == Column.X and sign.fit:
+                    return QBrush(QColor('#00796b'))   # 터널 벽 자동 맞춤
+                return QBrush(QColor('#9a9a9a'))       # 구조물 기본 오프셋
         if role == Qt.ToolTipRole and col in (Column.X, Column.Y):
-            return '비우면 구조물별 기본 오프셋'
+            if col == Column.X and sign.fit_note:
+                return sign.fit_note
+            return '비우면 자동 (터널 x 는 단면의 벽, 그 밖은 구조물별 기본 오프셋)'
         if role == Qt.TextAlignmentRole and col in (Column.STATION, Column.LABEL, Column.NO, Column.X, Column.Y):
             return int(Qt.AlignRight | Qt.AlignVCenter)
         if role == Qt.EditRole:
@@ -103,7 +117,8 @@ class SignTableModel(QAbstractTableModel):
         if col == Column.STRUCTURE:
             return sign.structure
         if col in (Column.X, Column.Y):
-            return _fmt(self._offset(sign)[col - Column.X])
+            text = _fmt(self._offset(sign)[col - Column.X])
+            return f'⚠ {text}' if col == Column.X and sign.fit_failed else text
         if col == Column.SOURCE:
             return SOURCE_TEXT.get(sign.source, sign.source)
 
@@ -146,6 +161,7 @@ class SignTableModel(QAbstractTableModel):
         except (ValueError, AttributeError) as e:
             self.error.emit(str(e))
             return False
+        self.refit()
         row = index.row()
         self.dataChanged.emit(self.index(row, 0), self.index(row, self.columnCount() - 1))
         self.edited.emit()

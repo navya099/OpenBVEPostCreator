@@ -12,3 +12,4 @@ class VIPObjectDATA:
     object_path: str = ''
     offset: tuple[float, float] = (0,0)
     rotation: float = 0.0
+    sub_offset: tuple[float, float] | None = None     # 복선 상선 (None 이면 offset 과 같다)

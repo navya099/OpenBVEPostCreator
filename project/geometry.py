@@ -146,12 +146,14 @@ class TrackGeometry:
     def placements(self, sign, settings) -> list[Placement]:
         """표지판의 실제 설치 (단선 1개, 복선은 하선·상선 2개) — .freeobj 구문과 같은 규칙"""
         offset = settings.offset or {}
-        dx, dy = sign.offset(offset) if sign.structure in offset else (sign.x or 0.0, sign.y or 0.0)
+        if sign.structure not in offset:
+            offset = {sign.structure: (0.0, 0.0)}
         frame = self.frame(sign.station)
         out = []
         tracks = ('main', 'sub') if settings.track_mode == 'double' else ('main',)
         for track in tracks:
             direction = (settings.track_direction or {}).get(track) or -1
+            dx, dy = sign.offset(offset, track)
             f = frame
             if track == 'sub':
                 # 상선 중심: 상선 표지판 쪽으로 선로 중심 간격만큼 (보기용 근사)

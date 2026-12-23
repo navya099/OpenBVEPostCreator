@@ -35,7 +35,7 @@ class KMOutputManager(BaseOutputManager):
             index, post = syntax_factory.create(
                 i=i, sign=sign, target_directory=self.target_directory,
                 track_index=self.track_index, offset=sign.offset(self.offset), track_mode=self.track_mode,
-                track_direction=self.track_direction)
+                track_direction=self.track_direction, sub_offset=sign.offset(self.offset, 'sub'))
             index_datas.append(index)
             post_datas.append(post)
         return index_datas, post_datas

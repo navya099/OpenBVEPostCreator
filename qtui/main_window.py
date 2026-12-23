@@ -7,6 +7,7 @@ from PySide6.QtWidgets import (QApplication, QDockWidget, QFileDialog, QLabel, Q
                                QPlainTextEdit, QSplitter)
 
 from model.sign import KINDS
+from project.fitting import FitResult, fit_signs
 from project.project import DEFAULT_OFFSET, EXTENSION, Project
 from project.service import ProjectService
 from qtui.dialogs import CANCEL, KEEP, AddSignDialog, GenerateDialog, SettingsDialog, ask_user_signs
@@ -42,6 +43,8 @@ class MainWindow(QMainWindow):
         self.model.error.connect(lambda msg: self.statusBar().showMessage(f'⚠ {msg}', 5000))
         self.table = SignTable(self.model, self)
         self.viewports = ViewportPanel(self.project, self)
+        self.fit_result = FitResult()
+        self.model.refit = self.refit
         self.splitter = QSplitter(Qt.Vertical)
         self.splitter.addWidget(self.viewports)
         self.splitter.addWidget(self.table)
@@ -56,7 +59,7 @@ class MainWindow(QMainWindow):
 
         self.inputs = InputPanel(self.project, self)
         self.inputs.changed.connect(self.mark_dirty)
-        self.inputs.changed.connect(lambda: self.viewports.reload())
+        self.inputs.changed.connect(self._inputs_changed)
         self.input_dock = QDockWidget('입력', self)
         self.input_dock.setObjectName('input')
         self.input_dock.setWidget(self.inputs)
@@ -118,8 +121,8 @@ class MainWindow(QMainWindow):
         self.delete_action = self._action(sign_menu, '선택 삭제', self.on_delete_selected, QKeySequence.Delete)
         self.delete_action.setShortcutContext(Qt.WidgetWithChildrenShortcut)
         self.table.addAction(self.delete_action)
-        self.reset_action = self._action(sign_menu, '선택 x·y 기본값으로', self.on_reset_offset, None,
-                                         '표지판별 x·y 를 지우고 구조물별 기본 오프셋을 쓴다')
+        self.reset_action = self._action(sign_menu, '선택 x·y 자동으로', self.on_reset_offset, None,
+                                         '표지판별 x·y 를 지우고 자동 값(터널 벽 맞춤, 구조물별 기본 오프셋)을 쓴다')
         self.table.set_context_actions([self.add_action, self.delete_action, self.reset_action])
 
         export_menu = bar.addMenu('내보내기(&E)')
@@ -145,11 +148,28 @@ class MainWindow(QMainWindow):
     def log(self, message: str):
         self.log_view.appendPlainText(str(message))
 
+    def refit(self):
+        """터널 표지판 x 를 단면의 벽에 다시 맞춘다"""
+        data = self.viewports.data
+        data.load(self.project)
+        self.fit_result = fit_signs(self.project, data.sections)
+
+    def log_fit(self):
+        if self.fit_result.fitted or self.fit_result.failed:
+            self.log(str(self.fit_result))
+
+    def _inputs_changed(self):
+        self.model.refresh_offsets()
+        self.viewports.reload()
+        self.log_fit()
+
     def mark_dirty(self):
         self.dirty = True
         self.refresh_summary()
 
     def refresh_all(self):
+        self.viewports.data.key = None               # 단면을 다시 읽고 맞춘 뒤 표·뷰포트에 보인다
+        self.refit()
         self.model.set_project(self.project)
         self.inputs.set_project(self.project)
         self.viewports.set_project(self.project)
@@ -258,6 +278,7 @@ class MainWindow(QMainWindow):
             self.project.settings = dialog.result_settings()
             self.model.refresh()          # 기본 오프셋 표시가 바뀐다
             self.viewports.reload()
+            self.log_fit()
             self.mark_dirty()
 
     # ── 생성 ─────────────────────────────────────────────────────
@@ -307,6 +328,7 @@ class MainWindow(QMainWindow):
             self.project.replace_range(kind, start, end, signs, keep_user=keep)
             self.log(f'{kind}: {len(signs)}개 생성 ({start:g} ~ {end:g}){" — 수정·수동 보존" if user and keep else ""}')
         self.model.refresh()
+        self.log_fit()
         self.mark_dirty()
 
     def _on_failed(self, message):

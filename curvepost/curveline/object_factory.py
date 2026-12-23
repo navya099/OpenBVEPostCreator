@@ -16,5 +16,6 @@ class CurveObjectFactory:
             object_path=object_folder,
             speed=sign.params['speed'],
             offset=sign.offset(self.offset),
+            sub_offset=sign.offset(self.offset, 'sub'),
             rotation=0
         )

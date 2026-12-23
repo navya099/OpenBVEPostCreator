@@ -4,14 +4,17 @@ UI 는 이 서비스로:
   1. plan(kind, 구간)       — 새 표지판 목록 계산 (프로젝트는 그대로)
   2. project.user_signs_in() 으로 수정·수동 표지판이 있으면 사용자에게 보존/덮어쓰기를 묻고
   3. project.replace_range(...) 로 반영
-  4. export()               — 프로젝트의 표지판 목록으로 결과 파일 생성
+  4. fit()                  — 터널 표지판 x 를 단면의 벽에 맞춤 (export 도 내보내기 전에 한다)
+  5. export()               — 프로젝트의 표지판 목록으로 결과 파일 생성
 """
 from common.alignment import curve_rows
 from common.generator_factory import GeneratorFactory
 from common.info_format import InfoFormat, detect_info_format
 from config import CURVE_PATHS, GRADE_PATHS, KM_PATHS
 from model.sign import KINDS
+from project.fitting import fit_signs
 from project.project import Project
+from project.structures import StructureSections
 
 DEFAULT_PATHS = {'거리표': KM_PATHS, '곡선표': CURVE_PATHS, '기울기표': GRADE_PATHS}
 BLOCK = 25.0     # 선형 파일 한 줄 간격
@@ -83,6 +86,10 @@ class ProjectService:
         self.project.replace_range(kind, start, end, signs, keep_user=keep_user)
         return signs
 
+    def fit(self):
+        """터널 표지판 x 를 구조물 단면의 벽에 맞춘다 (단면을 지정하지 않았으면 기본 오프셋 그대로)"""
+        return fit_signs(self.project, StructureSections.from_project(self.project))
+
     def index_ranges(self) -> dict:
         """종류별 .freeobj 번호 범위 [시작, 끝)"""
         st = self.project.settings.start_index
@@ -99,6 +106,9 @@ class ProjectService:
     def export(self, kinds=KINDS):
         """표지판이 있는 종류만 결과 파일 생성 (없는 종류의 기존 결과는 건드리지 않는다)"""
         self.check_export()
+        result = self.fit()
+        if result.fitted or result.failed:
+            self.log(str(result))
         done = []
         for kind in kinds:
             signs = self.project.signs_of(kind)

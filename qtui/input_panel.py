@@ -67,7 +67,7 @@ def section_summary(inputs, target_directory: str = '') -> str:
         path = inputs.section_paths.get(name)
         if path:
             lines.append(f'{"" if os.path.exists(path) else "⚠ 파일 없음 — "}{name}: {os.path.basename(path)}')
-    return '\n'.join(lines) or 'route.csv 를 고르면 횡단·3D 에 실제 구조물이 보입니다.'
+    return '\n'.join(lines) or 'route.csv 를 고르면 횡단·3D 에 실제 구조물이 보이고, 터널 표지판이 벽에 맞춰집니다.'
 
 
 class InputPanel(QWidget):
@@ -113,7 +113,7 @@ class InputPanel(QWidget):
         sform.addWidget(sbtn)
         layout.addWidget(struct)
 
-        section = QGroupBox('구조물 단면 (보기용)')
+        section = QGroupBox('구조물 단면 (보기·터널 벽 맞춤)')
         cform = QVBoxLayout(section)
         self.route_path = QLabel()
         self.route_path.setWordWrap(True)

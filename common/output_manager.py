@@ -84,9 +84,12 @@ class BaseOutputManager:
 
     def _line(self, data, track: str, comment: str) -> str:
         direction = self.track_direction[track]
-        x = direction * data.offset[0]
+        offset = data.offset
+        if track == 'sub' and getattr(data, 'sub_offset', None) is not None:
+            offset = data.sub_offset
+        x = direction * offset[0]
         return freeobj_line(data.station, self.track_index[track], data.object_index,
-                            x, data.offset[1], rotation_for(direction), comment)
+                            x, offset[1], rotation_for(direction), comment)
 
     @staticmethod
     def write_index_txt(data_list, output_file):

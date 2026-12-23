@@ -11,6 +11,8 @@ from enum import Enum
 KINDS = ('거리표', '곡선표', '기울기표')
 SOURCES = ('auto', 'edited', 'manual')   # 자동 생성 / 자동 생성 후 수정 / 사용자가 추가
 
+DERIVED = {'derived': True}              # 저장하지 않는 필드
+
 
 @dataclass
 class Sign:
@@ -23,11 +25,12 @@ class Sign:
         design_point: 템플릿을 고르는 설계 방향 주요점 (정방향이면 point 와 같다)
         no: IP/VIP 번호 (거리표는 0)
         structure: 토공 | 교량 | 터널
-        x, y: 선로 기준 설치 위치. None 이면 구조물별 기본 오프셋을 쓴다
+        x, y: 선로 기준 설치 위치. None 이면 자동 — x 는 fit(터널 벽 맞춤), 없으면 구조물별 기본 오프셋
         params: 종류별 값 (곡선표: ip, speed / 기울기표: vip, prev_slope, next_slope, distance)
         source: auto | edited | manual
         key: 처음 만들어진 자리 '측점:주요점' — 편집해도 바뀌지 않는다. 다시 생성할 때 수정본이 어느 자동 표지판을
             대신하는지 찾는 데 쓴다.
+        fit, fit_note, fit_failed: 터널 벽 자동 맞춤 결과 (project.fitting) — 단면에서 다시 구하므로 저장하지 않는다
     """
     kind: str
     station: float
@@ -42,6 +45,10 @@ class Sign:
     source: str = 'auto'
     key: str = ''
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:12])
+
+    fit: dict = field(default_factory=dict, compare=False, metadata=DERIVED)      # {'main': x, 'sub': x}
+    fit_note: str = field(default='', compare=False, metadata=DERIVED)
+    fit_failed: bool = field(default=False, compare=False, metadata=DERIVED)
 
     def __post_init__(self):
         if self.kind not in KINDS:
@@ -66,14 +73,17 @@ class Sign:
         prefix = 'IP' if self.kind == '곡선표' else 'VIP'
         return f'{prefix}{self.no}_{self.point}'
 
-    def offset(self, defaults: dict) -> tuple[float, float]:
-        """(x, y) — 비어 있는 값은 구조물별 기본 오프셋으로 채운다"""
+    def offset(self, defaults: dict, track: str = 'main') -> tuple[float, float]:
+        """(x, y) — 비어 있는 값은 터널 벽 맞춤 값, 없으면 구조물별 기본 오프셋으로 채운다.
+        track: 복선은 선로마다 벽까지 거리가 다를 수 있다 (main | sub)"""
         dx, dy = defaults[self.structure]
+        dx = self.fit.get(track, dx)
         return (dx if self.x is None else self.x, dy if self.y is None else self.y)
 
     def to_dict(self) -> dict:
         """JSON 으로 쓸 수 있는 dict (params 안의 IPdata·VIPdata 등은 형식 이름을 붙여 보관)"""
-        data = {f.name: getattr(self, f.name) for f in dataclasses.fields(self)}
+        data = {f.name: getattr(self, f.name) for f in dataclasses.fields(self)
+                if not f.metadata.get('derived')}
         data['params'] = {k: _encode(v) for k, v in self.params.items()}
         return data
 

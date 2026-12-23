@@ -13,7 +13,8 @@ import pyqtgraph as pg
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QLabel, QMenu, QTabWidget, QVBoxLayout, QWidget
 
-from infrastructure.csvmesh import bounds, template_mesh
+from infrastructure.csvmesh import template_mesh
+from project.fitting import fit_distance, plate_profile, track_sides
 from project.geometry import TrackGeometry, structure_spans
 from project.project import Project
 from project.structures import BLOCK, StructureSections, floor_height, wall_distance
@@ -60,13 +61,7 @@ class ViewData:
         except Exception:
             self.spans = {'교량': [], '터널': []}
 
-        try:
-            self.sections = StructureSections(project.inputs.route_path, dict(project.inputs.section_paths),
-                                              project.settings.target_directory)
-            if self.sections.route and self.sections.route.missing and not self.sections.route.objects:
-                raise OSError('노선 파일을 읽지 못했습니다')
-        except Exception:
-            self.sections = StructureSections('', dict(project.inputs.section_paths))
+        self.sections = StructureSections.from_project(project)
 
     @staticmethod
     def project_key(project):
@@ -349,10 +344,9 @@ class SectionView(_PlotView):
         else:   # 좌표 없는 선형이어도 횡단은 그릴 수 있다 (선로 좌표만 쓴다)
             placements = TrackGeometry.placements(_FlatGeometry(), sign, settings)
         # 선로: 본선 중심 0, 복선이면 상선 중심
-        centers = [0.0]
-        if settings.track_mode == 'double':
-            centers.append((settings.track_direction or {}).get('sub', 1) * settings.track_distance)
-        span = max([abs(p.x) for p in placements] + [abs(c) for c in centers]) + 2.5
+        center_of = {track: center for track, (_, center) in track_sides(settings).items()}
+        centers = list(center_of.values())
+        span = max(abs(center_of[p.track] + p.x) for p in placements) + 2.5
         # 지면: 토공에서만 (교량은 한참 아래, 터널은 height 가 위 지형까지라 횡단 축척을 망친다)
         # 구조물 오브젝트가 있으면 실제 단면을 그리고, 없으면 토공만 지면선
         ground = -(frame.z - frame.ground) if frame else None
@@ -367,19 +361,24 @@ class SectionView(_PlotView):
                                                     brush=pg.mkBrush('#424242'), pen=None))
         parts = template_mesh(sign.kind, settings.alignment_type, sign.template) if settings.alignment_type else []
         lines = []
+        walls = self.data.sections.walls_at(sign.station, sign.structure) if section else []
         for pl in placements:
+            center = center_of[pl.track]          # placement 의 x 는 자기 선로 기준
             if parts:
                 xs, ys = mesh_outline(parts, lambda v, pl=pl: pl.local_to_track(*v)[:2])
+                xs = [x + center for x in xs]
                 self._add_static(pg.PlotDataItem(xs, ys, connect='finite',
                                                  pen=pg.mkPen(KIND_COLOR[sign.kind], width=1.2)))
             else:
-                self._add_static(pg.ScatterPlotItem([pl.x], [pl.y], size=12, brush=pg.mkBrush(KIND_COLOR[sign.kind])))
-            self._add_static(pg.ScatterPlotItem([pl.x], [pl.y], symbol='+', size=14, pen=SELECT_PEN))
+                self._add_static(pg.ScatterPlotItem([center + pl.x], [pl.y], size=12, brush=pg.mkBrush(KIND_COLOR[sign.kind])))
+            self._add_static(pg.ScatterPlotItem([center + pl.x], [pl.y], symbol='+', size=14, pen=SELECT_PEN))
             line = f'{"상선" if pl.track == "sub" else "본선"} x {pl.x:g}, y {pl.y:g}, 회전 {pl.rotation:g}°'
             if section:
-                line += _clearance(section, sign.structure, pl, parts)
+                line += _clearance(section, walls, sign, pl, settings.alignment_type, center)
             lines.append(line)
         default = '' if (sign.x is None and sign.y is None) else ' (표지판별 값)'
+        if sign.fit_note:
+            lines.append(('⚠ ' if sign.fit_failed else '') + sign.fit_note)
         header = (f'{sign.kind} {sign.point} · 측점 {sign.station:g} · {sign.structure} · {sign.template}'
                   f'{"" if parts else " (메시 없음)"}')
         if section:
@@ -410,19 +409,20 @@ class SectionView(_PlotView):
         self.update_signs()
 
 
-def _clearance(section, structure, placement, parts) -> str:
-    """표지판과 구조물의 간격: 터널은 판 아래 끝 높이에서 벽까지, 나머지는 기둥 아래에서 바닥까지"""
+def _clearance(section, walls, sign, placement, alignment_type, center=0.0) -> str:
+    """표지판과 구조물의 간격: 터널은 표지판 뒷면에서 벽까지, 나머지는 기둥 아래에서 바닥까지"""
     side = -1 if placement.x < 0 else 1
-    if structure == '터널':
-        box = bounds(parts)
-        y = placement.y + (box[1][0] if box else 0.0)
-        wall = wall_distance(section, side, y)
-        if wall is None:
+    if sign.structure == '터널':
+        profile = plate_profile(sign, alignment_type)
+        y = placement.y + profile[0][0]
+        wall = wall_distance(walls, side, y, center)
+        touch = fit_distance(walls, side, profile, placement.y, center)
+        if wall is None or touch is None:
             return ''
-        gap = wall - abs(placement.x)
+        gap = touch - abs(placement.x)
         state = '벽에 맞음' if abs(gap) < 0.05 else f'벽에서 {gap:.2f}m 떨어짐' if gap > 0 else f'⚠ 벽 속 {-gap:.2f}m'
         return f' · 높이 {y:.2f}m 벽 x {side * wall:.2f} ({state})'
-    floor = floor_height(section, placement.x, placement.y + 0.3)
+    floor = floor_height(section, center + placement.x, placement.y + 0.3)
     if floor is None:
         return ' · ⚠ 아래에 바닥이 없음'
     gap = placement.y - floor

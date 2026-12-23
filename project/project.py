@@ -31,7 +31,7 @@ class ProjectInputs:
     alignment_path: str = ''
     structure_excel_path: str = ''
     structure_station_offset: float = 0.0
-    route_path: str = ''                   # BVE 노선 파일 (route.csv) — 구조물 단면 보기용
+    route_path: str = ''                   # BVE 노선 파일 (route.csv) — 구조물 단면 (보기, 터널 벽 자동 맞춤)
     section_paths: dict = field(default_factory=dict)    # {'토공': 오브젝트 CSV, ...} 노선 파일에서 못 찾을 때
 
 
@@ -50,6 +50,7 @@ class ProjectSettings:
     brokenchain: float = 0.0
     target_directory: str = ''
     start_index: dict = field(default_factory=lambda: dict(DEFAULT_START_INDEX))
+    tunnel_fit: bool = True                # 터널 표지판 x 를 구조물 단면의 벽에 맞춤 (단면을 지정했을 때만)
 
 
 @dataclass

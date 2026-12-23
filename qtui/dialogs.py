@@ -76,6 +76,11 @@ class SettingsDialog(QDialog):
         note.setWordWrap(True)
         note.setStyleSheet('color: #666')
         grid.addWidget(note, len(STRUCTURES) + 1, 0, 1, 3)
+        self.tunnel_fit = QCheckBox('터널 표지판 x 를 구조물 단면의 벽에 자동으로 맞춤')
+        self.tunnel_fit.setToolTip('입력 패널에서 노선 파일이나 터널 단면을 골랐을 때만. 표에서 x 를 직접 넣은 표지판은 그대로 둔다.\n'
+                                   '벽을 찾지 못한 표지판은 위의 기본 오프셋을 쓰고 표에 ⚠ 로 보인다.')
+        self.tunnel_fit.setChecked(s.tunnel_fit)
+        grid.addWidget(self.tunnel_fit, len(STRUCTURES) + 2, 0, 1, 3)
         layout.addWidget(offset_group)
 
         # 선로
@@ -167,6 +172,7 @@ class SettingsDialog(QDialog):
         s.alignment_type = self.alignment_type.currentText()
         s.target_directory = self.target.text().strip()
         s.offset = {k: (x.value(), y.value()) for k, (x, y) in self.offset_boxes.items()}
+        s.tunnel_fit = self.tunnel_fit.isChecked()
         double = self.mode_double.isChecked()
         s.track_mode = 'double' if double else 'single'
         main = -1 if self.main_side.currentIndex() == 0 else 1
@@ -305,7 +311,7 @@ class AddSignDialog(QDialog):
         self.x = QLineEdit()
         self.y = QLineEdit()
         for box in (self.x, self.y):
-            box.setPlaceholderText('비우면 구조물 기본값')
+            box.setPlaceholderText('비우면 자동')
         form.addRow('x', self.x)
         form.addRow('y', self.y)
         self.preview = QLabel()

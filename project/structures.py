@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from infrastructure.csvmesh import MeshPart, parse_csv_mesh
 
 BLOCK = 25.0
+MIN_WALL_HEIGHT = 2.0      # 이보다 낮은 덩어리(케이블·난간·공동구 등)는 터널 벽으로 보지 않는다
 CUT_MARGIN = 0.5          # 블록 끝면과 겹치는 자리에서는 이만큼 안쪽을 자른다
 KINDS = ('wall', 'dike')
 
@@ -157,7 +158,24 @@ class StructureSections:
         self.section_paths = section_paths or {}
         self.route = RouteStructures.load(route_path) if route_path else None
         self.object_root = find_object_root(route_path, target_directory) if route_path else ''
+        self.requested = bool(route_path or any(self.section_paths.values()))   # 단면을 쓰겠다고 지정했는지
         self._meshes = {}
+        self._cuts = {}
+        self._walls = {}
+
+    @classmethod
+    def from_project(cls, project) -> 'StructureSections':
+        """프로젝트 입력으로 만든다. 노선 파일을 읽지 못하면 종류별 지정 CSV 만 쓴다 (requested 는 유지)"""
+        inputs = project.inputs
+        try:
+            sections = cls(inputs.route_path, dict(inputs.section_paths), project.settings.target_directory)
+            if not (sections.route and sections.route.missing and not sections.route.objects):
+                return sections
+        except Exception:
+            pass
+        sections = cls('', dict(inputs.section_paths))
+        sections.requested = True
+        return sections
 
     def _mesh(self, path):
         if path not in self._meshes:
@@ -188,16 +206,54 @@ class StructureSections:
         return [part for path in self.paths_at(station, structure) for part in self._mesh(path)]
 
     def section_at(self, station: float, structure: str) -> list:
+        z, key = self._cut_key(station, structure)
+        if key not in self._cuts:
+            self._cuts[key] = cut_mesh(self.parts_at(station, structure), z)
+        return self._cuts[key]
+
+    def _cut_key(self, station, structure):
         z = station - math.floor(station / BLOCK + 1e-9) * BLOCK
-        return cut_mesh(self.parts_at(station, structure), min(max(z, CUT_MARGIN), BLOCK - CUT_MARGIN))
+        z = min(max(z, CUT_MARGIN), BLOCK - CUT_MARGIN)
+        return z, (tuple(self.paths_at(station, structure)), round(z, 3))
+
+    def walls_at(self, station: float, structure: str) -> list:
+        """단면 중 벽·천장으로 볼 선분 (wall_parts)"""
+        _, key = self._cut_key(station, structure)
+        if key not in self._walls:
+            self._walls[key] = wall_parts(self.section_at(station, structure))
+        return self._walls[key]
 
 
-def wall_distance(section, side: int, y: float) -> float | None:
-    """높이 y 에서 선로 중심 → 안쪽 벽면까지 거리 (side: -1 왼쪽, 1 오른쪽)"""
+def wall_parts(section) -> list:
+    """벽·천장으로 볼 선분만: 끝점이 이어진 덩어리 중 높이가 MIN_WALL_HEIGHT 이상인 것"""
+    parent = {}
+
+    def root(p):
+        parent.setdefault(p, p)
+        while parent[p] != p:
+            parent[p] = parent[parent[p]]
+            p = parent[p]
+        return p
+
+    def key(point):
+        return round(point[0], 2), round(point[1], 2)
+
+    for a, b, _ in section:
+        parent[root(key(a))] = root(key(b))
+    lows, highs = {}, {}
+    for a, b, _ in section:
+        r = root(key(a))
+        lows[r] = min(lows.get(r, math.inf), a[1], b[1])
+        highs[r] = max(highs.get(r, -math.inf), a[1], b[1])
+    return [s for s in section if highs[r := root(key(s[0]))] - lows[r] >= MIN_WALL_HEIGHT]
+
+
+def wall_distance(section, side: int, y: float, center: float = 0.0) -> float | None:
+    """높이 y 에서 선로 중심(center) → 가장 가까운 면까지 거리 (side: -1 왼쪽, 1 오른쪽)"""
     xs = []
     for (x1, y1), (x2, y2), _ in section:
         if min(y1, y2) <= y <= max(y1, y2) and y1 != y2:
-            x = x1 + (x2 - x1) * (y - y1) / (y2 - y1)
+            x = x1 + (x2 - x1) * (y - y1) / (y2 - y1) - center
             if x * side > 0:
                 xs.append(abs(x))
     return min(xs) if xs else None
