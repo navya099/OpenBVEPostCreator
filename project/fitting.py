@@ -36,7 +36,7 @@ from infrastructure.csvmesh import template_mesh
 from infrastructure.mounting import POINT_HEIGHT
 from infrastructure.parametric import POLE_TEXTURE
 from project.structures import BLOCK, DECK_LOWEST, StructureSections, floor_height, has_roof, ledge, parapet, \
-    railing, track_sides, wall_distance
+    railing, wall_distance
 
 TRACK_CLEARANCE = 2.1        # 선로 중심에서 이 안에 서면 차량과 부딪힐 수 있다 (직선 건축한계 반폭)
 TRACK_LEVEL = 4.0            # 높이가 이보다 다른 선로(입체교차)는 피하지 않는다
@@ -122,9 +122,9 @@ def fit_sign(sign, settings, sections: StructureSections) -> tuple[dict, str, bo
     """(fit, 설명, 가까운 단면을 썼는지)"""
     profile = plate_profile(sign, settings.alignment_type)
     y = sign.offset(settings.offset or {sign.structure: (0.0, 0.0)})[1]
-    sides = track_sides(settings)
     reason = '터널 벽을 찾지 못함'
     for station in _nearby(sign.station):
+        sides = sections.sides_at(settings, station)
         if not has_roof(sections.section_at(station, sign.structure)):      # 갱구 밖 절토부의 비탈을 벽으로 보지 않는다
             continue
         walls = sections.walls_at(station, sign.structure)
@@ -172,7 +172,7 @@ def fit_rails(sign, settings, sections: StructureSections) -> tuple[dict, str, b
               if abs(y) <= TRACK_LEVEL}
     if not others:
         return {}, '', False
-    offset, sides = settings.offset or {sign.structure: (0.0, 0.0)}, track_sides(settings)
+    offset, sides = settings.offset or {sign.structure: (0.0, 0.0)}, sections.sides_at(settings, sign.station)
     movable = settings.rail_fit and sign.structure == '토공' and sign.x is None
     section = sections.scene_at(sign.station, sign.structure) if movable else []
     fit, notes, failed = {}, [], False
@@ -208,9 +208,9 @@ def fit_pole(sign, settings, sections: StructureSections) -> tuple[float | None,
     """(기둥을 늘일 길이, 설명, 가까운 단면을 썼는지). 바닥을 못 찾으면 길이 None"""
     offset = settings.offset or {sign.structure: (0.0, 0.0)}
     y = sign.offset(offset)[1]
-    sides = track_sides(settings)
     reason = '토공 바닥을 찾지 못함'
     for station in _nearby(sign.station):
+        sides = sections.sides_at(settings, station)
         if not sections.section_at(station, sign.structure):
             continue
         section = sections.scene_at(station, sign.structure)       # 대피선 노반이 더 높게 깔린 자리도 본다
@@ -258,7 +258,6 @@ def fit_bridge(sign, settings, sections: StructureSections) -> tuple[dict, float
     """(fit, 기둥을 늘일 길이, 설명, 가까운 단면을 썼는지). 맞추지 못하면 길이 None"""
     offset = settings.offset or {sign.structure: (0.0, 0.0)}
     y = sign.offset(offset)[1]
-    sides = track_sides(settings)
 
     def result(fit, tops, where, station):
         if max(tops) > y + POLE_SHORTEN:
@@ -272,6 +271,7 @@ def fit_bridge(sign, settings, sections: StructureSections) -> tuple[dict, float
 
     if sign.x is None:
         for station in _nearby(sign.station):
+            sides = sections.sides_at(settings, station)
             section = sections.section_at(station, sign.structure)
             if has_roof(section):
                 continue
@@ -291,6 +291,7 @@ def fit_bridge(sign, settings, sections: StructureSections) -> tuple[dict, float
                 return result(fit, [c[2] for c in curbs.values()], '교량 난간 턱', station)
     # 턱이 없거나 x 를 직접 넣었다: 지금 x 자리의 상판
     if not has_roof(sections.section_at(sign.station, sign.structure)):
+        sides = sections.sides_at(settings, sign.station)
         deck = sections.deck_at(sign.station, sign.structure)
         tops = [floor_height(deck, center + side * sign.offset(offset, t)[0], math.inf)
                 for t, (side, center) in sides.items()]
@@ -304,7 +305,7 @@ def fit_platform(sign, settings, sections: StructureSections) -> tuple[float, fl
     offset = settings.offset or {sign.structure: (0.0, 0.0)}
     y = sign.offset(offset)[1]
     tops = [sections.platform_at(sign.station, center + side * sign.offset(offset, track)[0])
-            for track, (side, center) in track_sides(settings).items()]
+            for track, (side, center) in sections.sides_at(settings, sign.station).items()]
     if any(t is None or t > y + PLATFORM_MAX for t in tops):
         return None
     foundations = [max(v[1] for v in part.vertices)

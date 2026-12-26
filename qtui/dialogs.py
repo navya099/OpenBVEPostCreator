@@ -123,7 +123,8 @@ class SettingsDialog(QDialog):
         self.sub_index.setValue((s.track_index or {}).get('sub') or 1)
         tform.addRow('상선 선로 번호 (복선)', self.sub_index)
         self.track_distance = offset_box(s.track_distance or 4.3)
-        tform.addRow('선로 중심 간격 (복선)', self.track_distance)
+        self.track_distance.setToolTip('노선 파일에 상선 레일의 위치(.rail)가 있으면 측점마다 그 값을 쓰고, 없는 구간에만 이 값을 쓴다.')
+        tform.addRow('선로 중심 간격 (복선, 노선 파일에 없을 때)', self.track_distance)
         layout.addWidget(track)
 
         # 측점 (파정·역방향)

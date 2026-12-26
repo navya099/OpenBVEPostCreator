@@ -14,10 +14,10 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QLabel, QMenu, QTabWidget, QVBoxLayout, QWidget
 
 from infrastructure.csvmesh import template_mesh
-from project.fitting import TRACK_CLEARANCE, fit_distance, plate_profile, track_sides
+from project.fitting import TRACK_CLEARANCE, fit_distance, plate_profile
 from project.geometry import TrackGeometry, structure_spans
 from project.project import Project
-from project.structures import BLOCK, StructureSections, floor_height, wall_distance
+from project.structures import BLOCK, StructureSections, floor_height, track_sides, wall_distance
 
 KIND_COLOR = {'거리표': '#2e7d32', '곡선표': '#1565c0', '기울기표': '#c62828'}
 SOURCE_SYMBOL = {'auto': 'o', 'edited': 'd', 'manual': 's'}
@@ -64,6 +64,10 @@ class ViewData:
 
         self.sections = StructureSections.from_project(project)
 
+    def placements(self, sign, settings):
+        """표지판의 실제 설치. 상선 위치는 그 측점의 노선 파일 값"""
+        return self.geometry.placements(sign, settings, self.sections.sub_center(sign.station))
+
     @staticmethod
     def project_key(project):
         def stamp(path):
@@ -79,11 +83,11 @@ class ViewData:
                 tuple((k, stamp(v)) for k, v in sorted(inp.section_paths.items())))
 
 
-def _spots(project, geometry, signs, xy):
+def _spots(project, data, signs, xy):
     """ScatterPlotItem 점 목록. xy(sign, placement) → (x, y)"""
     spots = []
     for sign in signs:
-        for pl in geometry.placements(sign, project.settings):
+        for pl in data.placements(sign, project.settings):
             x, y = xy(sign, pl)
             spots.append({'pos': (x, y), 'data': sign.id, 'brush': pg.mkBrush(KIND_COLOR[sign.kind]),
                           'symbol': SOURCE_SYMBOL.get(sign.source, 'o'), 'size': 8, 'pen': pg.mkPen('w')})
@@ -210,7 +214,7 @@ class PlanView(_PlotView):
         g = self.data.geometry if self.data else None
         if not g:
             return
-        self.signs_item.setData(_spots(self.project, g, self.project.signs,
+        self.signs_item.setData(_spots(self.project, self.data, self.project.signs,
                                        lambda s, pl: pl.world[:2]))
         self._update_selected()
 
@@ -219,7 +223,7 @@ class PlanView(_PlotView):
         if not g or not self.project:
             return
         pts = [pl.world[:2] for sid in self.selected if (s := self.project.find(sid))
-               for pl in g.placements(s, self.project.settings)]
+               for pl in self.data.placements(s, self.project.settings)]
         self.selected_item.setData(pos=pts)
         if pts:
             self._ensure_visible(pts)
@@ -276,7 +280,7 @@ class ProfileView(_PlotView):
         if not g:
             return
         seen, spots = set(), []
-        for spot in _spots(self.project, g, self.project.signs, lambda s, pl: (s.station, g.frame(s.station).z)):
+        for spot in _spots(self.project, self.data, self.project.signs, lambda s, pl: (s.station, g.frame(s.station).z)):
             key = (spot['data'], spot['pos'])
             if key not in seen:          # 복선이어도 종단에는 한 점
                 seen.add(key)
@@ -352,11 +356,12 @@ class SectionView(_PlotView):
         frame = g.frame(sign.station) if g else None
         settings = project.settings
         if g:
-            placements = g.placements(sign, settings)
+            placements = self.data.placements(sign, settings)
         else:   # 좌표 없는 선형이어도 횡단은 그릴 수 있다 (선로 좌표만 쓴다)
             placements = TrackGeometry.placements(_FlatGeometry(), sign, settings)
         # 선로: 본선 중심 0, 복선이면 상선 중심
-        center_of = {track: center for track, (_, center) in track_sides(settings).items()}
+        sides = self.data.sections.sides_at(settings, sign.station) if self.data else track_sides(settings)
+        center_of = {track: center for track, (_, center) in sides.items()}
         centers = list(center_of.values())
         span = max(abs(center_of[p.track] + p.x) for p in placements) + 2.5
         # 지면: 토공에서만 (교량은 한참 아래, 터널은 height 가 위 지형까지라 횡단 축척을 망친다)
@@ -409,6 +414,9 @@ class SectionView(_PlotView):
         if section:
             names = self.data.sections.scene_paths(sign.station, sign.structure)
             lines.append('단면: ' + ', '.join(os.path.basename(p) for p in names))
+        if 'sub' in center_of:
+            known = self.data is not None and self.data.sections.sub_center(sign.station) is not None
+            lines.append(f'선로 간격 {abs(center_of["sub"]):.2f}m ({"노선 파일" if known else "설정값"})')
         if self.data and (missing := self.data.sections.missing_at(sign.station, scene=True)):
             lines.append('⚠ 단면 오브젝트를 읽지 못함: ' + ', '.join(missing))
             lines += [f'    {text}' for text in dict.fromkeys(self.data.sections.problem(p) for p in missing[:2])]
@@ -550,7 +558,7 @@ class View3D(QWidget):
                 continue
             parts = template_mesh(sign.kind, settings.alignment_type, sign.template, sign.pole)
             highlight = sel is not None and sign.id == sel.id
-            for pl in g.placements(sign, settings):
+            for pl in self.data.placements(sign, settings):
                 for part in parts:
                     base = len(verts)
                     verts.extend(np.array(pl.local_to_world(*v)) - o for v in part.vertices)
@@ -574,14 +582,18 @@ class View3D(QWidget):
 
 
     def _add_other_rails(self, add, g, sel, o):
-        """대피선·건넘선 레일"""
+        """상선과 대피선·건넘선 레일"""
         points = []
         first = math.floor((sel.station - RANGE_3D) / BLOCK)
         for block in range(first, math.floor((sel.station + RANGE_3D) / BLOCK) + 1):
             a, b = g.frame(block * BLOCK), g.frame((block + 1) * BLOCK)
             sections = self.data.sections
-            for x0, y0, x1, y1 in [p for rail, p in sections.other_rails(block * BLOCK).items()
-                                   if sections.route.is_track(block * BLOCK, rail)]:
+            places = [p for rail, p in sections.other_rails(block * BLOCK).items()
+                      if sections.route.is_track(block * BLOCK, rail)]
+            if 'sub' in (sides := track_sides(self.project.settings)):
+                x0, x1 = sections.sub_place(block * BLOCK) or (sides['sub'][1],) * 2
+                places.append((x0, 0.0, x1, 0.0))
+            for x0, y0, x1, y1 in places:
                 for off in (-GAUGE / 2, GAUGE / 2):
                     for f, x, y in ((a, x0 + off, y0), (b, x1 + off, y1)):
                         points.append((f.x + f.right[0] * x - o[0], f.y + f.right[1] * x - o[1], f.z + y - o[2]))

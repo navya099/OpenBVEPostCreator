@@ -143,8 +143,9 @@ class TrackGeometry:
             sts.append(r.station)
         return xs, ys, zs, sts
 
-    def placements(self, sign, settings) -> list[Placement]:
-        """표지판의 실제 설치 (단선 1개, 복선은 하선·상선 2개) — .freeobj 구문과 같은 규칙"""
+    def placements(self, sign, settings, sub_center: float | None = None) -> list[Placement]:
+        """표지판의 실제 설치 (단선 1개, 복선은 하선·상선 2개) — .freeobj 구문과 같은 규칙
+        sub_center: 그 측점의 상선 중심 x (본선 기준, 노선 파일의 .rail). 없으면 설정한 선로 중심 간격"""
         offset = settings.offset or {}
         if sign.structure not in offset:
             offset = {sign.structure: (0.0, 0.0)}
@@ -156,8 +157,8 @@ class TrackGeometry:
             dx, dy = sign.offset(offset, track)
             f = frame
             if track == 'sub':
-                # 상선 중심: 상선 표지판 쪽으로 선로 중심 간격만큼 (보기용 근사)
-                f = Frame(*frame.to_world(direction * settings.track_distance, 0.0)[:2], frame.z,
+                center = direction * settings.track_distance if sub_center is None else sub_center
+                f = Frame(*frame.to_world(center, 0.0)[:2], frame.z,
                           frame.bearing, frame.ground)
             out.append(Placement(track, f, direction * dx, dy, rotation_for(direction)))
         return out

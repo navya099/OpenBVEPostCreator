@@ -1,4 +1,6 @@
 """터널 표지판 x 자동 맞춤 (가상 터널 단면)"""
+import os
+
 import pytest
 
 from common.bve_syntax import rotation_for
@@ -559,3 +561,34 @@ def test_moved_sign_and_platform_edge(tmp_path):
     p, sign = _platform(tmp_path, '5;L', rail=-3.2)        # 대피선 바깥쪽이 승강장: 그 위에 선다
     fit(p)
     assert sign.fit == {'main': 6.5} and sign.platform == 0.5
+
+
+def test_sub_track_follows_route_spacing(tmp_path):
+    """상선 간격이 구간마다 달라지면 그 측점의 .rail 위치로 맞춘다"""
+    from project.geometry import TrackGeometry
+    from project.structures import StructureSections
+    (tmp_path / 'Object').mkdir()
+    (tmp_path / 'Object' / 'T.csv').write_text(_extrude([(-3.0, 0.0), (-3.0, 6.0), (7.6, 6.0), (7.6, 0.0)]), encoding='utf-8')
+    (tmp_path / 'Object' / 'P.csv').write_text(_extrude([(-1.0, -9.0), (1.0, -9.0)]), encoding='utf-8')
+    route = tmp_path / 'route.csv'
+    route.write_text('.WallL(1) T.csv\n.WallR(2) P.csv\n0,.wall 0;-1;1,.wall 1;1;2,.rail 1;4.5\n'
+                     '100,.rail 1;4.5\n125,.rail 1;4.9\n200,.railend 1;4.9', encoding='utf-8')
+    p = Project()
+    p.inputs.route_path = str(route)
+    st = p.settings
+    st.alignment_type, st.offset = '준고속철도', dict(DEFAULT_OFFSET)
+    st.track_mode, st.track_distance = 'double', 4.3
+    st.track_direction, st.track_index = {'main': -1, 'sub': 1}, {'main': 0, 'sub': 1}
+    p.signs = [tunnel_sign(s) for s in (50, 110, 150, 210)]
+    s = StructureSections.from_project(p)
+    assert [s.sub_center(g.station) for g in p.signs] == [4.5, pytest.approx(4.66), 4.9, None]
+    fit(p)
+    # 상선 표지판의 절대 위치는 벽을 따라 그대로, 자기 선로에서 잰 x 만 달라진다
+    at = [g.fit['sub'] + c for g, c in zip(p.signs, (4.5, 4.66, 4.9, 4.3))]
+    assert at == [pytest.approx(at[0], abs=0.002)] * 4
+    assert len({g.fit['main'] for g in p.signs}) == 1
+    plate = [q[0] for a in s.section_at(110, '터널') for q in a[:2] if q[1] == -9.0]
+    assert (min(plate), max(plate)) == (pytest.approx(3.66), pytest.approx(5.66))     # 상선 오브젝트도 따라간다
+    g = TrackGeometry.from_path(os.path.join(os.path.dirname(__file__), 'fixtures/yongmun_hongcheon/bve_alignment.txt'))
+    main, sub = g.placements(p.signs[1], st, s.sub_center(110))
+    assert ((main.frame.x - sub.frame.x) ** 2 + (main.frame.y - sub.frame.y) ** 2) ** 0.5 == pytest.approx(4.66)
