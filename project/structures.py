@@ -581,6 +581,14 @@ class StructureSections:
             self._walls[key] = wall_parts(self.section_at(station, structure))
         return self._walls[key]
 
+    def scene_walls_at(self, station: float, structure: str) -> list:
+        """옆 선로에 놓인 터널까지 넣은 벽 (확폭 구간: 터널 오브젝트가 대피선 레일에만 있다)"""
+        z, _ = self._cut_key(station, structure)
+        key = ('scene', tuple(self._scene(station, structure)), round(z, 3))
+        if key not in self._walls:
+            self._walls[key] = wall_parts(self.scene_at(station, structure))
+        return self._walls[key]
+
     def deck_at(self, station: float, structure: str) -> list:
         """단면 중 교량 몸체 (deck_parts)"""
         _, key = self._cut_key(station, structure)
@@ -698,9 +706,9 @@ def wall_distance(section, side: int, y: float, center: float = 0.0) -> float | 
 
 
 
-def has_roof(section) -> bool:
-    """선로 위가 덮인 단면(터널)인지 — 구간 경계에서 토공 자리에 놓인 터널 단면을 가려낸다"""
-    return any(min(a[0], b[0]) <= 0.0 <= max(a[0], b[0]) and max(a[1], b[1]) > 3.0 for a, b, _ in section)
+def has_roof(section, center: float = 0.0) -> bool:
+    """선로(center) 위가 덮인 단면(터널)인지 — 구간 경계에서 토공 자리에 놓인 터널 단면을 가려낸다"""
+    return any(min(a[0], b[0]) <= center <= max(a[0], b[0]) and max(a[1], b[1]) > 3.0 for a, b, _ in section)
 
 
 def floor_height(section, x: float, below: float) -> float | None:

@@ -78,6 +78,7 @@ class SettingsDialog(QDialog):
         grid.addWidget(note, len(STRUCTURES) + 1, 0, 1, 3)
         self.tunnel_fit = QCheckBox('터널 표지판 x 를 구조물 단면의 벽에 자동으로 맞춤')
         self.tunnel_fit.setToolTip('입력 패널에서 노선 파일이나 터널 단면을 골랐을 때만. 표에서 x 를 직접 넣은 표지판은 그대로 둔다.\n'
+                                   '확폭 구간은 옆 선로에 놓인 터널의 벽에 붙이고, 선로에서 8m 넘게 멀어지면 표에 ⚠ 로 보인다.\n'
                                    '벽을 찾지 못한 표지판은 위의 기본 오프셋을 쓰고 표에 ⚠ 로 보인다.')
         self.tunnel_fit.setChecked(s.tunnel_fit)
         grid.addWidget(self.tunnel_fit, len(STRUCTURES) + 2, 0, 1, 3)

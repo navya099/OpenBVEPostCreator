@@ -5,6 +5,8 @@
 - 대상: 구조물이 터널이고 x 를 직접 넣지 않은 표지판 (Sign.x 가 None). 직접 넣은 x 는 그대로 쓴다.
 - 결과는 Sign.fit = {'main': x, 'sub': x} (선로 중심에서 거리, 방향 없음) 와 Sign.fit_note 에 넣는다.
   (Sign.pole 도) 단면에서 다시 구할 수 있는 값이라 프로젝트 파일에는 저장하지 않는다.
+- 확폭 구간처럼 본선·부본선에 맞출 터널이 없으면 같은 자리의 옆 선로에 놓인 터널 벽에 붙인다 (_fit_siding_tunnel).
+  선로에서 FAR_WALL 보다 멀어지면 붙이되 fit_far 로 표시한다.
 - 벽을 못 찾거나 거리가 WALL_RANGE 밖이면 fit 을 비우고(= 기본 오프셋) fit_failed 로 표시한다.
 - 갱구처럼 노선 파일이 그 블록에 터널 단면을 놓지 않은 곳은 앞뒤 NEAR_BLOCKS 블록 안의 터널 단면을 쓴다.
 
@@ -43,6 +45,7 @@ TRACK_LEVEL = 4.0            # 높이가 이보다 다른 선로(입체교차)�
 FLOOR_STEP = 0.3             # 옮긴 자리의 바닥이 원래 자리와 이만큼 넘게 다르면 비탈·옹벽으로 본다
 FOOT_HALF = 0.3              # 옮긴 자리에서 바닥을 확인하는 반폭
 WALL_RANGE = (2.0, 6.0)      # 벽으로 믿는 거리. 더 멀면 옆 선로 너머의 벽이거나 정거장 등 특수 단면
+FAR_WALL = 8.0               # 확폭 구간에서 이보다 먼 벽에 붙으면 확인하라고 표시한다
 NEAR_BLOCKS = 2
 POLE_EXTEND_MAX = 3.0
 POLE_SHORTEN = 0.3
@@ -53,10 +56,15 @@ BURY = 0.02                # 기초 윗면을 승강장 바닥보다 이만큼 �
 FOUNDATION_TOP = 0.41      # 이 높이 아래에만 있는 부품은 기초로 본다
 
 
+SIDING_WALL = '확폭 구간: 옆 선로에 놓인 터널 벽에 자동 맞춤'
+
+
 @dataclass
 class FitResult:
     fitted: int = 0          # 단면에 맞춘 표지판
     borrowed: int = 0        # 그중 가까운 블록의 터널 단면을 쓴 것
+    widened: int = 0         # 그중 옆 선로에 놓인 터널 벽에 붙인 것 (확폭 구간)
+    far: int = 0             # 그중 자기 선로에서 FAR_WALL 보다 먼 것
     failed: int = 0          # 터널인데 맞추지 못해 기본 오프셋을 쓰는 것
     poles: int = 0           # 기둥을 바닥에 맞춘 토공 표지판
     poles_borrowed: int = 0
@@ -77,6 +85,8 @@ class FitResult:
             if done or failed:
                 texts.append(f'{name} {done}개' + (f' (경계라 가까운 단면 사용 {near}개)' if near else '')
                              + (f', ⚠ {fallback} {failed}개' if failed else ''))
+        if self.widened:
+            texts.append(f'확폭 터널 바깥벽 {self.widened}개' + (f', ⚠ 선로에서 멂 {self.far}개' if self.far else ''))
         if self.platforms:
             texts.append(f'승강장 바닥 맞춤 {self.platforms}개')
         if self.rails or self.rails_failed:
@@ -118,12 +128,36 @@ def _nearby(station: float):
     return [station] + sorted(others, key=lambda s: abs(s - station))
 
 
+def _fit_siding_tunnel(sign, settings, sections, profile, y) -> dict:
+    """확폭 구간: 옆 선로에 놓인 터널까지 넣은 단면에서 벽까지 거리. 맞출 수 없으면 {}
+    WALL_RANGE 보다 먼 벽은 그 사이에 다른 선로가 있을 때만 믿는다"""
+    station, fit = sign.station, {}
+    if not sections.other_rails(station):
+        return {}
+    scene = sections.scene_at(station, sign.structure)
+    walls = sections.scene_walls_at(station, sign.structure)
+    rails = [x for x, height in sections.rail_positions(station).values() if abs(height) <= TRACK_LEVEL]
+    for track, (side, center) in sections.sides_at(settings, station).items():
+        distance = fit_distance(walls, side, profile, y, center) if has_roof(scene, center) else None
+        if distance is None or distance < WALL_RANGE[0]:
+            return {}
+        if distance > WALL_RANGE[1] and not any(0 < side * (x - center) < distance for x in rails):
+            return {}
+        fit[track] = round(distance, 3)
+    return fit
+
+
 def fit_sign(sign, settings, sections: StructureSections) -> tuple[dict, str, bool]:
     """(fit, 설명, 가까운 단면을 썼는지)"""
     profile = plate_profile(sign, settings.alignment_type)
     y = sign.offset(settings.offset or {sign.structure: (0.0, 0.0)})[1]
     reason = '터널 벽을 찾지 못함'
+    wide = None
     for station in _nearby(sign.station):
+        if station != sign.station and wide is None:       # 옆 블록보다 이 자리의 옆 선로 터널이 먼저다
+            wide = _fit_siding_tunnel(sign, settings, sections, profile, y)
+            if wide:
+                break
         sides = sections.sides_at(settings, station)
         if not has_roof(sections.section_at(station, sign.structure)):      # 갱구 밖 절토부의 비탈을 벽으로 보지 않는다
             continue
@@ -139,6 +173,11 @@ def fit_sign(sign, settings, sections: StructureSections) -> tuple[dict, str, bo
         if station == sign.station:
             return fit, '터널 벽에 자동 맞춤', False
         return fit, f'터널 벽에 자동 맞춤 (이 자리에 단면이 없어 측점 {station:g} 의 단면 사용)', True
+    if wide is None:
+        wide = _fit_siding_tunnel(sign, settings, sections, profile, y)
+    if wide:
+        far = max(wide.values())
+        return wide, SIDING_WALL + (f' — 선로에서 {far:.1f}m 로 멂, 위치를 확인하세요' if far > FAR_WALL else ''), False
     return {}, f'{reason} — 기본 오프셋 사용', False
 
 
@@ -321,7 +360,7 @@ def fit_signs(project, sections: StructureSections) -> FitResult:
     result, settings = FitResult(), project.settings
     for sign in project.signs:
         sign.fit, sign.pole, sign.fit_note, sign.fit_failed = {}, 0.0, '', False
-        sign.rail_note, sign.rail_failed, sign.platform = '', False, None
+        sign.rail_note, sign.rail_failed, sign.platform, sign.fit_far = '', False, None, False
         if not sections.requested:
             continue
         if sign.structure == '토공':               # 기둥 길이는 옮긴 자리의 바닥에서 잰다
@@ -332,6 +371,9 @@ def fit_signs(project, sections: StructureSections) -> FitResult:
             result.fitted += bool(sign.fit)
             result.borrowed += borrowed
             result.failed += sign.fit_failed
+            sign.fit_far = bool(sign.fit) and max(sign.fit.values()) > FAR_WALL
+            result.widened += sign.fit_note.startswith(SIDING_WALL)
+            result.far += sign.fit_far
         elif sign.structure == '토공' and settings.pole_fit \
                 and template_mesh(sign.kind, settings.alignment_type, sign.template):
             length, sign.fit_note, borrowed = fit_pole(sign, settings, sections)

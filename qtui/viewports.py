@@ -14,7 +14,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QLabel, QMenu, QTabWidget, QVBoxLayout, QWidget
 
 from infrastructure.csvmesh import template_mesh
-from project.fitting import TRACK_CLEARANCE, fit_distance, plate_profile
+from project.fitting import SIDING_WALL, TRACK_CLEARANCE, fit_distance, plate_profile
 from project.geometry import TrackGeometry, structure_spans
 from project.project import Project
 from project.structures import BLOCK, StructureSections, floor_height, track_sides, wall_distance
@@ -385,6 +385,8 @@ class SectionView(_PlotView):
         parts = template_mesh(sign.kind, settings.alignment_type, sign.template, sign.pole) if settings.alignment_type else []
         lines = []
         walls = self.data.sections.walls_at(sign.station, sign.structure) if section else []
+        if section and sign.fit_note.startswith(SIDING_WALL):
+            walls = self.data.sections.scene_walls_at(sign.station, sign.structure)
         for pl in placements:
             center = center_of[pl.track]          # placement 의 x 는 자기 선로 기준
             if parts:
@@ -406,7 +408,7 @@ class SectionView(_PlotView):
             lines.append(line)
         default = '' if (sign.x is None and sign.y is None) else ' (표지판별 값)'
         if sign.fit_note:
-            lines.append(('⚠ ' if sign.fit_failed else '') + sign.fit_note)
+            lines.append(('⚠ ' if sign.fit_failed or sign.fit_far else '') + sign.fit_note)
         if sign.rail_note:
             lines.append(('⚠ ' if sign.rail_failed else '') + sign.rail_note)
         header = (f'{sign.kind} {sign.point} · 측점 {sign.station:g} · {sign.structure} · {sign.template}'

@@ -102,7 +102,7 @@ class SignTableModel(QAbstractTableModel):
     def _fit_state(sign, col):
         """그 칸에 보일 자동 맞춤 (설명, ⚠ 인지): 터널·교량은 x(벽·난간 턱), 토공은 y(기둥 길이 — y 값은 그대로).
         옆 선로를 피한 결과는 x"""
-        states = [(sign.fit_note, sign.fit_failed)] if col == (Column.Y if sign.structure == '토공' else Column.X) else []
+        states = [(sign.fit_note, sign.fit_failed or sign.fit_far)] if col == (Column.Y if sign.structure == '토공' else Column.X) else []
         if col == Column.X:
             states.append((sign.rail_note, sign.rail_failed))
         return '\n'.join(n for n, _ in states if n), any(f for _, f in states)

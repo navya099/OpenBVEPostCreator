@@ -592,3 +592,55 @@ def test_sub_track_follows_route_spacing(tmp_path):
     g = TrackGeometry.from_path(os.path.join(os.path.dirname(__file__), 'fixtures/yongmun_hongcheon/bve_alignment.txt'))
     main, sub = g.placements(p.signs[1], st, s.sub_center(110))
     assert ((main.frame.x - sub.frame.x) ** 2 + (main.frame.y - sub.frame.y) ** 2) ** 0.5 == pytest.approx(4.66)
+
+
+# 확폭터널: 대피선 레일에 놓이고 천장이 본선 쪽으로 길게 뻗은 반쪽 단면
+WIDE_LEFT = [(-3.5, -0.5), (-3.5, 6.0), (20.0, 6.0)]
+WIDE_RIGHT = [(3.5, -0.5), (3.5, 6.0), (-20.0, 6.0)]
+
+
+def _widened(tmp_path, left, right, extra=''):
+    (tmp_path / 'Object').mkdir(exist_ok=True)
+    for name, shape in (('L', WIDE_LEFT), ('R', WIDE_RIGHT), ('N', DOUBLE)):
+        (tmp_path / 'Object' / f'{name}.csv').write_text(_extrude(shape), encoding='utf-8')
+    route = tmp_path / 'route.csv'
+    route.write_text('.WallL(1) L.csv\n.WallR(1) R.csv\n.WallL(2) N.csv\n'
+                     f'0,.rail 1;4.3,.rail 2;{left},.rail 3;{right},.wall 0;-1;2\n'
+                     f'100,.wallend 0,.wall 2;-1;1,.wall 3;1;1{extra}', encoding='utf-8')
+    p = Project()
+    p.inputs.route_path = str(route)
+    st = p.settings
+    st.alignment_type, st.offset = '준고속철도', dict(DEFAULT_OFFSET)
+    st.track_mode, st.track_distance = 'double', 4.3
+    st.track_direction, st.track_index = {'main': -1, 'sub': 1}, {'main': 0, 'sub': 1}
+    return p
+
+
+def test_widened_tunnel_uses_siding_wall(tmp_path):
+    p = _widened(tmp_path, -2.7, 7.0)
+    p.signs = [tunnel_sign(50), tunnel_sign(110), tunnel_sign(110, x=3.0)]
+    r = fit(p)
+    assert (r.fitted, r.widened, r.far, r.failed) == (2, 1, 0, 0) and '확폭 터널 바깥벽 1개' in str(r)
+    assert p.signs[0].fit['main'] == pytest.approx(3.5, abs=0.002)          # 자기 터널이 있으면 그 벽
+    assert p.signs[1].fit == {'main': pytest.approx(6.2, abs=0.002), 'sub': pytest.approx(6.2, abs=0.002)}  # 옆 블록보다 먼저
+    assert not p.signs[1].rail_failed and p.signs[2].fit == {}
+
+
+def test_widened_tunnel_far_wall_is_marked(tmp_path):
+    p = _widened(tmp_path, -6.0, 7.0)
+    p.signs = [tunnel_sign(110)]
+    assert fit(p).far == 1
+    (sign,) = p.signs
+    assert sign.fit['main'] == pytest.approx(9.5, abs=0.002) and sign.fit_far and not sign.fit_failed
+    assert '멂' in sign.fit_note
+
+
+def test_widened_tunnel_needs_siding_and_roof(tmp_path):
+    # 본선 위를 덮지 않는 옆 터널(따로 뚫린 단선터널)에는 붙이지 않는다
+    p = _widened(tmp_path, -30.0, 34.3)
+    p.signs = [tunnel_sign(210)]
+    assert fit(p).failed == 1 and p.signs[0].fit == {}
+    # 옆 선로 없이 먼 벽은 예전처럼 믿지 않는다
+    p = _widened(tmp_path, -6.0, 7.0, ',.railend 2')
+    p.signs = [tunnel_sign(210)]
+    assert fit(p).widened == 0
