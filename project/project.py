@@ -14,7 +14,7 @@ from model.sign import KINDS, Sign
 FORMAT = 'bvepostcreator-project'
 VERSION = 1
 EXTENSION = '.bvepost'
-INPUT_PATHS = ('alignment_path', 'structure_excel_path', 'route_path')
+INPUT_PATHS = ('alignment_path', 'structure_excel_path', 'route_path', 'object_root')
 
 # 종류별 주요점 (표지판 표시 기준)
 POINTS = {'거리표': ('km표', 'm표'), '곡선표': ('SP', 'PC', 'CP', 'PS', 'BC', 'EC'), '기울기표': ('BVC', 'VIP', 'EVC')}
@@ -32,6 +32,7 @@ class ProjectInputs:
     structure_excel_path: str = ''
     structure_station_offset: float = 0.0
     route_path: str = ''                   # BVE 노선 파일 (route.csv) — 구조물 단면 (보기, 터널 벽 자동 맞춤)
+    object_root: str = ''                  # BVE Object 폴더 (비우면 노선 파일 위쪽 폴더에서 찾는다)
     section_paths: dict = field(default_factory=dict)    # {'토공': 오브젝트 CSV, ...} 노선 파일에서 못 찾을 때
 
 

@@ -75,7 +75,7 @@ class ViewData:
         double = st.track_mode == 'double'         # 복선은 부본선 레일의 구조물을 중심 간격만큼 옮겨 읽는다
         track = double and ((st.track_index or {}).get('sub'), track_sides(st)['sub'][1])
         return (track, stamp(inp.alignment_path), stamp(inp.structure_excel_path), inp.structure_station_offset,
-                stamp(inp.route_path), st.target_directory,
+                stamp(inp.route_path), inp.object_root, st.target_directory,
                 tuple((k, stamp(v)) for k, v in sorted(inp.section_paths.items())))
 
 
@@ -579,7 +579,9 @@ class View3D(QWidget):
         first = math.floor((sel.station - RANGE_3D) / BLOCK)
         for block in range(first, math.floor((sel.station + RANGE_3D) / BLOCK) + 1):
             a, b = g.frame(block * BLOCK), g.frame((block + 1) * BLOCK)
-            for x0, y0, x1, y1 in self.data.sections.other_rails(block * BLOCK).values():
+            sections = self.data.sections
+            for x0, y0, x1, y1 in [p for rail, p in sections.other_rails(block * BLOCK).items()
+                                   if sections.route.is_track(block * BLOCK, rail)]:
                 for off in (-GAUGE / 2, GAUGE / 2):
                     for f, x, y in ((a, x0 + off, y0), (b, x1 + off, y1)):
                         points.append((f.x + f.right[0] * x - o[0], f.y + f.right[1] * x - o[1], f.z + y - o[2]))

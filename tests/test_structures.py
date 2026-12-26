@@ -257,3 +257,35 @@ def test_object_file_problems(tmp_path):
     shutil.rmtree(near)
     shutil.rmtree(far)
     assert 'Object 폴더가 없음' in StructureSections(str(route)).problem('T.csv')
+
+
+def test_tunnel_laid_as_rail_object(tmp_path):
+    """터널을 .wall 이 아니라 본선에 겹친 보조 레일의 레일 종류로 까는 노선 (.rail 30;;;32)"""
+    root = tmp_path / 'BVE'
+    folder = root / 'Object' / '선' / '노반' / '터널'
+    folder.mkdir(parents=True)
+    (folder / 'natm.csv').write_text(_extrude(TUNNEL), encoding='utf-8')
+    route = tmp_path / '딴곳' / 'route.csv'
+    route.parent.mkdir()
+    route.write_text('.Rail(0) 선\\궤도\\자갈.csv\n.Rail(32) 선\\노반\\터널\\natm.csv\n.Rail(33) 선\\통신\\트로프.csv\n'
+                     '0,.rail 30;;;32,.rail 31;0;0;33\n100,.railend 30;\n200,.rail 30;-12;0;32', encoding='utf-8')
+    s = StructureSections(str(route))
+    assert s.object_root == '' and 'Object 폴더 지정' in s.problem('x.csv')
+    for chosen in (root, root / 'Object'):                       # 위쪽 폴더를 골라도 된다
+        s = StructureSections(str(route), object_root=str(chosen))
+        assert s.walls_at(50, '터널') and s.missing_at(50, scene=True) == []
+    assert len(s.scene_at(50, '터널')) == len(s.section_at(50, '터널'))      # 두 번 그리지 않는다
+    assert s.section_at(110, '터널') == []
+    assert s.section_at(210, '터널') == [] and s.scene_at(210, '터널')       # 옆 터널은 보기에만
+
+    from model.sign import Sign
+    from project.fitting import fit_signs
+    from project.project import DEFAULT_OFFSET, Project
+    p = Project()
+    p.inputs.route_path, p.inputs.object_root = str(route), str(root)
+    p.settings.alignment_type, p.settings.offset = '준고속철도', dict(DEFAULT_OFFSET)
+    p.signs = [Sign('거리표', station=50, label_station=50, point='km표', structure='터널')]
+    assert fit_signs(p, StructureSections.from_project(p)).fitted == 1
+    path = tmp_path / 'p.json'
+    p.save(str(path))
+    assert os.path.samefile(Project.load(p.path or str(path)).inputs.object_root, root)

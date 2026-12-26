@@ -3,6 +3,8 @@
 - route.csv 의 $Include(파일:측점보정) 를 따라가 .WallL/R·.DikeL/R 정의와 레일별 .wall/.dike 구간을 모은다.
   쓰는 것은 본선(레일 0)과, 복선이면 부본선 레일의 것 — 복선 노반은 .dike 0;-1;… 과 .dike 1;1;… 로 나눠 깔기도 한다.
   부본선 레일의 오브젝트는 설정한 선로 중심 간격만큼 옮겨 놓는다.
+- 보조 레일의 레일 오브젝트(.rail 30;0;0;32 처럼 터널·사면을 레일 종류로 깐 것)도 구조물로 읽는다.
+  본선·부본선 중심에 놓인 것은 본선의 구조물로 보고 벽·난간 맞춤에 쓴다.
 - 승강장(.form 과 .FormL/R·.FormCL/CR)은 두 선로 사이를 채우게 가운데 판(FormC)을 늘이고 줄여 놓는다. 지붕은 읽지 않는다.
 - 대피선·건넘선 등 다른 레일은 .rail 의 위치를 읽어 보기(scene_at·scene_parts)와 토공 바닥에만 쓴다.
   터널 벽·교량 난간 맞춤은 옆 노선의 구조물에 끌려가지 않게 본선·부본선 것만 본다.
@@ -26,6 +28,7 @@ PARAPET_MIN_STEP = 0.1     # 교량: 턱은 바로 안쪽보다 이만큼은 솟
 DECK_LOWEST = -1.5         # 교량: 레일면에서 이보다 낮은 면(교각 코핑 등)은 상판이 아니다
 PLATFORM_TOP = 2.0         # 승강장 오브젝트에서 이 높이까지의 면만 바닥으로 본다 (벽·안내판 윗면 제외)
 SCENE_RANGE = 40.0         # 본선에서 이보다 먼 레일은 보기에도 넣지 않는다
+ON_TRACK = 0.1             # 보조 레일이 선로 중심에서 이 안이면 그 선로의 구조물로 본다
 CUT_MARGIN = 0.5          # 블록 끝면과 겹치는 자리에서는 이만큼 안쪽을 자른다
 KINDS = ('wall', 'dike')
 
@@ -39,6 +42,7 @@ _RAIL_TYPE = re.compile(r'^(?:track)?\.railtype(?=[\s(])\s*(.*)$', re.I)
 # 레일 종류가 선로인지 오브젝트 이름으로 본다: 노선 제작자들은 사면·트로프·도로도 보조 레일에 태워 깐다
 _TRACK_NAME = re.compile(r'궤도|레일|\brail', re.I)
 _NOT_TRACK_NAME = re.compile(r'노반|토공|사면|교량|터널|구조물|지형|하천|도로|통신|트로프|전철전력|전차선|grass|road|trough', re.I)
+_STRUCTURE_NAME = re.compile(r'노반|토공|사면|교량|터널|구조물|개착|natm|tunnel|bridge', re.I)     # 보조 레일 중 구조물
 _INCLUDE = re.compile(r'^\$include\s*\((.*)\)$', re.I)
 _NUMBER = re.compile(r'^-?\d+(?:\.\d+)?$')
 
@@ -50,6 +54,10 @@ def _track_object(path: str | None) -> bool | None:
     if os.path.splitext(re.split(r'[\\/]', path)[-1])[0].strip().lower() == 'null':
         return None
     return bool(_TRACK_NAME.search(path)) or not _NOT_TRACK_NAME.search(path)
+
+
+def _is_structure(path: str | None) -> bool:
+    return bool(path) and _track_object(path) is False and bool(_STRUCTURE_NAME.search(path))
 
 
 def read_text(path: str) -> str:
@@ -69,13 +77,16 @@ def _native(path: str) -> str:
     return os.path.normpath(path.strip().replace('\\', os.sep).replace('/', os.sep))
 
 
-def find_object_roots(route_path: str, target_directory: str = '') -> list[str]:
-    """BVE Object 폴더 후보: 노선 파일에서 위로 올라가며 만나는 Object 폴더 (가까운 것부터), 그다음 대상 폴더 경로 안의 Object"""
+def find_object_roots(route_path: str, target_directory: str = '', chosen: str = '') -> list[str]:
+    """BVE Object 폴더 후보: 직접 지정한 폴더(그 안에 Object 가 있으면 그것), 노선 파일에서 위로 올라가며 만나는 Object 폴더 (가까운 것부터), 그다음 대상 폴더 경로 안의 Object"""
     out = []
+    if chosen:
+        inner = os.path.join(chosen, 'Object')
+        out.append(inner if os.path.isdir(inner) else chosen)
     folder = os.path.dirname(os.path.abspath(route_path))
     while True:
-        if os.path.isdir(os.path.join(folder, 'Object')):
-            out.append(os.path.join(folder, 'Object'))
+        if os.path.isdir(root := os.path.join(folder, 'Object')) and root not in out:
+            out.append(root)
         parent = os.path.dirname(folder)
         if parent == folder:
             break
@@ -216,11 +227,15 @@ class RouteStructures:
             blocks, values = self.rails.setdefault(rail, ([], []))
             blocks.append(block)
             values.append((*here, end))
+        self._type_index = {}                        # 레일 → ([블록 번호], [레일 종류 번호])
         self._types = {}                             # 레일 → ([블록 번호], [선로인지 | None=null])
         for block, rail, index in sorted(self._type_events, key=lambda e: e[0]):
             blocks, values = self._types.setdefault(rail, ([], []))
             blocks.append(block)
             values.append(_track_object(self._rail_objects.get(index)))
+            blocks, values = self._type_index.setdefault(rail, ([], []))
+            blocks.append(block)
+            values.append(index)
 
     def is_track(self, station: float, rail: int) -> bool:
         """그 블록에서 rail 이 선로인지 (사면·트로프·도로 등을 까는 보조 레일이 아닌지).
@@ -260,6 +275,11 @@ class RouteStructures:
                 path = self.objects.get((kind, side, index))
                 if path and os.path.splitext(re.split(r'[\\/]', path)[-1])[0].lower() != 'null':
                     out.append(path)
+        blocks, values = self._type_index.get(rail, ((), ()))
+        i = bisect_right(blocks, block) - 1
+        path = self._rail_objects.get(values[i] if i >= 0 else 0)
+        if _is_structure(path) and (rail == 0 or rail in self.rails_at(station)):
+            out.append(path)
         return out
 
 
@@ -309,11 +329,11 @@ class StructureSections:
     """프로젝트의 구조물 오브젝트 — 노선 파일 우선, 없으면 종류별 지정 CSV"""
 
     def __init__(self, route_path: str = '', section_paths: dict | None = None, target_directory: str = '',
-                 sub_track: tuple[int, float] | None = None):
+                 sub_track: tuple[int, float] | None = None, object_root: str = ''):
         """sub_track: 복선 부본선의 (레일 번호, 본선 기준 선로 중심 x)"""
         self.section_paths = section_paths or {}
         self.route = RouteStructures.load(route_path) if route_path else None
-        self.object_roots = find_object_roots(route_path, target_directory) if route_path else []
+        self.object_roots = find_object_roots(route_path, target_directory, object_root) if route_path else []
         self.object_root = next(iter(self.object_roots), '')
         self._files = {}
         self.requested = bool(route_path or any(self.section_paths.values()))   # 단면을 쓰겠다고 지정했는지
@@ -331,7 +351,8 @@ class StructureSections:
         if settings.track_mode == 'double' and (settings.track_index or {}).get('sub'):
             sub_track = settings.track_index['sub'], track_sides(settings)['sub'][1]
         try:
-            sections = cls(inputs.route_path, dict(inputs.section_paths), settings.target_directory, sub_track)
+            sections = cls(inputs.route_path, dict(inputs.section_paths), settings.target_directory, sub_track,
+                           inputs.object_root)
             if not (sections.route and sections.route.missing and not sections.route.objects):
                 return sections
         except Exception:
@@ -358,7 +379,7 @@ class StructureSections:
     def problem(self, path: str) -> str:
         """노선 파일에 적힌 오브젝트를 읽지 못한 까닭 (찾아본 실제 경로를 넣는다)"""
         if not self.object_roots:
-            return '노선 파일의 위쪽 폴더에 Object 폴더가 없음'
+            return '노선 파일의 위쪽 폴더에 Object 폴더가 없음 — 입력 패널의 "Object 폴더 지정" 으로 고르세요'
         full = self._full(path)
         try:
             text = read_text(full)
@@ -383,6 +404,15 @@ class StructureSections:
         used = {rail for rail, _ in self.tracks}
         return {rail: p for rail, p in (self.route.rails_at(station) if self.route else {}).items()
                 if rail not in used and min(abs(p[0]), abs(p[2])) <= SCENE_RANGE}
+
+    def _own_rails(self, station: float) -> list[tuple[int, float]]:
+        """본선·부본선의 구조물을 놓는 레일 (번호, x): 자기 레일과, 선로 중심에 겹쳐 둔 보조 레일"""
+        out = list(self.tracks)
+        for rail, (x0, _, x1, _) in self.other_rails(station).items():
+            if not self.route.is_track(station, rail):
+                near = [x for _, x in self.tracks if max(abs(x0 - x), abs(x1 - x)) <= ON_TRACK]
+                out += [(rail, x) for x in near[:1]]
+        return out
 
     def rail_positions(self, station: float) -> dict:
         """다른 선로(보조 레일 제외) → 그 측점의 (x, y)"""
@@ -447,7 +477,10 @@ class StructureSections:
         """본선·부본선에 다른 레일의 오브젝트와 승강장까지 (파일, x0, y0, x1, y1, 늘이기)"""
         out = [(path, x, 0.0, x, 0.0, None) for path, x in self._placed(station, structure)]
         if self.object_root:
+            own = {rail for rail, _ in self._own_rails(station)}
             for rail, place in self.other_rails(station).items():
+                if rail in own:
+                    continue
                 out += [(self._full(p), *place, None) for p in self.route.paths_at(station, rail) if self._mesh(self._full(p))]
         return out + self._read_forms(station)
 
@@ -470,7 +503,8 @@ class StructureSections:
     def _placed(self, station: float, structure: str) -> list[tuple[str, float]]:
         """쓸 오브젝트 (파일, 놓이는 레일의 x) — 읽을 수 있는 것만"""
         if self.route and self.object_root:
-            found = [(self._full(p), x) for rail, x in self.tracks for p in self.route.paths_at(station, rail)]
+            found = [(self._full(p), x) for rail, x in self._own_rails(station)
+                     for p in self.route.paths_at(station, rail)]
             found = [(p, x) for p, x in found if self._mesh(p)]
             if found:
                 return found
@@ -485,7 +519,7 @@ class StructureSections:
         """노선 파일에는 있는데 읽지 못한 오브젝트 이름 (scene: 대피선 등 다른 레일의 것도)"""
         if not self.route:
             return []
-        rails = [rail for rail, _ in self.tracks] + (list(self.other_rails(station)) if scene else [])
+        rails = [rail for rail, _ in self._own_rails(station)] + (list(self.other_rails(station)) if scene else [])
         names = dict.fromkeys(p for rail in rails for p in self.route.paths_at(station, rail))
         if scene:
             names |= dict.fromkeys(f[0] for f in self._forms(station))

@@ -56,11 +56,11 @@ def section_summary(inputs, target_directory: str = '') -> str:
             lines.append(f'⚠ 파일이 없습니다: {inputs.route_path}')
         else:
             try:
-                sections = StructureSections(inputs.route_path, target_directory=target_directory)
+                sections = StructureSections(inputs.route_path, target_directory=target_directory, object_root=inputs.object_root)
                 spans = sum(1 for _, _, value in sections.route.events if value is not None)
                 lines.append(f'벽·노반 구간 {spans}개')
                 lines.append(f'Object: {sections.object_root}' if sections.object_root
-                             else '⚠ Object 폴더를 찾지 못했습니다 (노선 파일 위쪽 폴더에 있어야 합니다)')
+                             else '⚠ Object 폴더를 찾지 못했습니다 ("Object 폴더 지정…" 으로 고르세요)')
             except Exception as e:
                 lines.append(f'⚠ 읽을 수 없습니다: {e}')
     for name in STRUCTURES:
@@ -122,6 +122,10 @@ class InputPanel(QWidget):
         rbtn = QPushButton('노선 파일 선택…')
         rbtn.setToolTip('BVE route.csv — $Include 를 따라가 측점마다 놓인 벽(.wall)·노반(.dike) 오브젝트를 찾는다')
         rbtn.clicked.connect(self.choose_route)
+        self.object_button = QPushButton('Object 폴더 지정…')
+        self.object_button.setToolTip('노선 파일이 BVE 폴더 밖에 있어 Object 폴더를 못 찾거나 다른 폴더를 찾을 때, Railway\\Object 폴더를 직접 고른다.\n'
+                                      '고르기를 취소하면 지금 설정을 그대로 둔다.')
+        self.object_button.clicked.connect(self.choose_object_root)
         self.section_button = QPushButton('종류별 단면 지정')
         self.section_button.setToolTip('노선 파일이 없거나 오브젝트를 못 찾을 때 쓸 구조물 오브젝트 CSV')
         menu = QMenu(self.section_button)
@@ -130,7 +134,7 @@ class InputPanel(QWidget):
         menu.addSeparator()
         menu.addAction('단면 지정 모두 지우기', self.clear_sections)
         self.section_button.setMenu(menu)
-        for w in (self.route_path, self.section_info, rbtn, self.section_button):
+        for w in (self.route_path, self.section_info, rbtn, self.object_button, self.section_button):
             cform.addWidget(w)
         layout.addWidget(section)
         layout.addStretch()
@@ -182,6 +186,14 @@ class InputPanel(QWidget):
                                               'BVE 노선 (*.csv);;모든 파일 (*)')
         if path:
             self.project.inputs.route_path = path
+            self.refresh()
+            self.changed.emit()
+
+    def choose_object_root(self):
+        inp = self.project.inputs
+        path = QFileDialog.getExistingDirectory(self, 'BVE Object 폴더 선택', inp.object_root or self._start_dir(inp.route_path))
+        if path:
+            inp.object_root = path
             self.refresh()
             self.changed.emit()
 
