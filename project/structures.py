@@ -55,6 +55,8 @@ def _track_object(path: str | None) -> bool | None:
 def read_text(path: str) -> str:
     with open(path, 'rb') as f:
         data = f.read()
+    if data[:2] in (b'\xff\xfe', b'\xfe\xff'):         # 메모장의 '유니코드' 저장
+        return data.decode('utf-16', errors='replace')
     for encoding in ('utf-8-sig', 'cp949'):
         try:
             return data.decode(encoding)
@@ -67,19 +69,26 @@ def _native(path: str) -> str:
     return os.path.normpath(path.strip().replace('\\', os.sep).replace('/', os.sep))
 
 
-def find_object_root(route_path: str, target_directory: str = '') -> str:
-    """BVE Object 폴더: 노선 파일의 위쪽 폴더에 있는 Object, 없으면 대상 폴더 경로 안의 Object"""
+def find_object_roots(route_path: str, target_directory: str = '') -> list[str]:
+    """BVE Object 폴더 후보: 노선 파일에서 위로 올라가며 만나는 Object 폴더 (가까운 것부터), 그다음 대상 폴더 경로 안의 Object"""
+    out = []
     folder = os.path.dirname(os.path.abspath(route_path))
     while True:
         if os.path.isdir(os.path.join(folder, 'Object')):
-            return os.path.join(folder, 'Object')
+            out.append(os.path.join(folder, 'Object'))
         parent = os.path.dirname(folder)
         if parent == folder:
             break
         folder = parent
     parts = _native(target_directory).split(os.sep) if target_directory else []
     names = [p.lower() for p in parts]
-    return os.sep.join(parts[:names.index('object') + 1]) if 'object' in names else ''
+    if 'object' in names and (root := os.sep.join(parts[:names.index('object') + 1])) not in out:
+        out.append(root)
+    return out
+
+
+def find_object_root(route_path: str, target_directory: str = '') -> str:
+    return next(iter(find_object_roots(route_path, target_directory)), '')
 
 
 @dataclass
@@ -304,7 +313,9 @@ class StructureSections:
         """sub_track: 복선 부본선의 (레일 번호, 본선 기준 선로 중심 x)"""
         self.section_paths = section_paths or {}
         self.route = RouteStructures.load(route_path) if route_path else None
-        self.object_root = find_object_root(route_path, target_directory) if route_path else ''
+        self.object_roots = find_object_roots(route_path, target_directory) if route_path else []
+        self.object_root = next(iter(self.object_roots), '')
+        self._files = {}
         self.requested = bool(route_path or any(self.section_paths.values()))   # 단면을 쓰겠다고 지정했는지
         self.tracks = [(0, 0.0)] + ([sub_track] if sub_track and sub_track[0] else [])
         self._meshes = {}
@@ -338,7 +349,34 @@ class StructureSections:
         return self._meshes[path]
 
     def _full(self, path):
-        return os.path.join(self.object_root, _native(path))
+        """오브젝트 파일. 노선 폴더 가까이에 다른 Object 폴더가 끼어 있을 수 있어 파일이 있는 후보를 쓴다"""
+        if path not in self._files:
+            files = [os.path.join(root, _native(path)) for root in self.object_roots]
+            self._files[path] = next((f for f in files if os.path.isfile(f)), files[0])
+        return self._files[path]
+
+    def problem(self, path: str) -> str:
+        """노선 파일에 적힌 오브젝트를 읽지 못한 까닭 (찾아본 실제 경로를 넣는다)"""
+        if not self.object_roots:
+            return '노선 파일의 위쪽 폴더에 Object 폴더가 없음'
+        full = self._full(path)
+        try:
+            text = read_text(full)
+        except FileNotFoundError:
+            tried = [os.path.join(root, _native(path)) for root in self.object_roots]
+            return '이 경로에 파일이 없음: ' + ' , '.join(tried)
+        except OSError as e:
+            return f'파일을 열 수 없음 ({e.strerror}): {full}'
+        except ValueError as e:
+            return f'파일 경로가 잘못됨 ({e}): {full}'
+        try:
+            if parse_csv_mesh(text.splitlines()):
+                return ''
+        except ValueError as e:
+            return f'파일은 있지만 해석하지 못함 ({e}): {full}'
+        words = [line.split(';')[0].split(',')[0].strip() for line in text.splitlines()]
+        words = list(dict.fromkeys(w[:30] for w in words if w))[:6]
+        return f'파일은 있지만 읽을 수 있는 면이 없음 (들어 있는 명령: {", ".join(words) or "없음"}): {full}'
 
     def other_rails(self, station: float) -> dict:
         """본선·부본선이 아닌 레일(대피선·건넘선 등) → 블록 시작·끝의 위치 (x0, y0, x1, y1)"""

@@ -234,3 +234,26 @@ def test_section_view_shows_siding(tmp_path, request):
     assert '⚠ 레일 5 중심에서 0.50m' in texts[1]
     assert '레일 5 중심에서 8.70m' in texts[2] and '⚠ 레일' not in texts[2]
     assert view.section.viewRange()[0][0] < -14                                    # 대피선까지 화면에
+
+
+def test_object_file_problems(tmp_path):
+    import shutil
+    near, far = tmp_path / 'BVE' / 'Route' / 'Object', tmp_path / 'BVE' / 'Object'
+    near.mkdir(parents=True)
+    far.mkdir()
+    route = tmp_path / 'BVE' / 'Route' / 'route.csv'
+    route.write_text('.WallL(1) T.csv\n0,.wall 0;-1;1', encoding='utf-8')
+    mesh = _extrude(TUNNEL)
+    s = StructureSections(str(route))
+    assert s.missing_at(10) == ['T.csv']
+    assert '파일이 없음' in s.problem('T.csv') and str(near / 'T.csv') in s.problem('T.csv') and str(far / 'T.csv') in s.problem('T.csv')
+    (far / 'T.csv').write_text(mesh, encoding='utf-8')                    # 가까운 Object 에 없으면 위쪽 Object 를 본다
+    s = StructureSections(str(route))
+    assert s.missing_at(10) == [] and s.problem('T.csv') == '' and s.section_at(10, '터널')
+    (far / 'T.csv').write_text(mesh, encoding='utf-16')
+    assert StructureSections(str(route)).missing_at(10) == []
+    (far / 'T.csv').write_text('CreateMeshBuilder,\nCube,1,1,1,', encoding='utf-8')
+    assert '면이 없음' in StructureSections(str(route)).problem('T.csv') and 'Cube' in StructureSections(str(route)).problem('T.csv')
+    shutil.rmtree(near)
+    shutil.rmtree(far)
+    assert 'Object 폴더가 없음' in StructureSections(str(route)).problem('T.csv')

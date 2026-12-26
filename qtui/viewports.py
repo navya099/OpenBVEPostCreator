@@ -411,6 +411,7 @@ class SectionView(_PlotView):
             lines.append('단면: ' + ', '.join(os.path.basename(p) for p in names))
         if self.data and (missing := self.data.sections.missing_at(sign.station, scene=True)):
             lines.append('⚠ 단면 오브젝트를 읽지 못함: ' + ', '.join(missing))
+            lines += [f'    {text}' for text in dict.fromkeys(self.data.sections.problem(p) for p in missing[:2])]
         self.info.setText('\n'.join([header] + lines) + default)
         self.info.adjustSize()
         self.info_right = placements[0].x < 0 and len(placements) == 1      # 표지판을 가리지 않게 반대쪽에
